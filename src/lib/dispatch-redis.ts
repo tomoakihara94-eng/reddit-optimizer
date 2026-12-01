@@ -29,6 +29,7 @@ export type DispatchEvent = {
   eta?: { minutes: number; at: number }; // 受付の来店で、担当が「すぐ／◯分後に行きます」を押した（2026-11-24〜。受付 iPad に出す）
   note?: string;         // 共有事項（差配者が入力。営業全員に見せる）
   winner?: { id: string; name: string; rank: string };
+  declinedBy?: string; // 受付で担当に選ばれた人が「いけない」→ 全員に回した（2026-12-02〜）。2回目は受けない
 };
 
 export const EVENT_KEY        = 'dispatch:event';

@@ -8,6 +8,7 @@ import { offStaffOn, syncOffdaysDaily } from '@/lib/dispatch-offdays';
 import { after } from 'next/server';
 import { WINDOW_MS, isQuietHours } from '@/lib/dispatch-config';
 import { getFastRules, closeSec } from '@/lib/dispatch-fast';
+import { canDecline } from '@/lib/dispatch-decline';
 
 export async function GET(req: Request) {
   // 営業アプリは自分の staffId を付けて問い合わせる。当選者本人にだけお客様タイプを返す
@@ -40,7 +41,9 @@ export async function GET(req: Request) {
 
   if (event.status === 'assigned') {
     const customerType = staffId && staffId === event.winner?.id ? event.customerType ?? null : undefined;
-    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, conditions, mutes, muteReasons, inquiryOnly, leader, offToday, ...(customerType !== undefined ? { customerType } : {}) });
+    // 受付で担当に選ばれた本人には「いけない」を出す（予約・ご指名。2026-12-02〜）
+    const declinable = !!staffId && canDecline(event, staffId);
+    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, ...(declinable ? { declinable: true } : {}), conditions, mutes, muteReasons, inquiryOnly, leader, offToday, ...(customerType !== undefined ? { customerType } : {}) });
   }
 
   const winner = await finalizeIfDecided(redis, event);

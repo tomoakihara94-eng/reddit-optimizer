@@ -631,3 +631,29 @@ test('受付で担当を選んだ本日納車は15分、予約は30分止める'
   await atAsync(START, () => recordReserved(redis, res, { id: 'ito', name: '伊藤' }));
   assert.equal(redis.store['dispatch:mutes'].ito, START + 30 * 60_000);
 });
+
+test('受付で選ばれた担当の「いけない」: 全員に回して計算に戻す（本日納車は対象外）', async () => {
+  const { recordReserved } = await import('./dispatch-result');
+  const { canDecline, declineReservation } = await import('./dispatch-decline');
+  const redis = mockRedis();
+  redis.lrem = async (k: string, _n: number, v: string) => { redis.store[k] = (redis.store[k] ?? []).filter((x: string) => x !== v); };
+  const ev = event({ kiosk: true, reservation: { name: '山田', staffId: 'asakura', kind: 'reserved' }, status: 'assigned' as const, winner: { id: 'asakura', name: '浅倉', rank: 'B' } });
+  await atAsync(START, () => recordReserved(redis, ev, { id: 'asakura', name: '浅倉' }));
+  assert.equal((await getResults(redis, jstDate(START))).length, 1);
+
+  assert.ok(canDecline(ev as any, 'asakura'));
+  assert.ok(!canDecline(ev as any, 'ito'));                                                        // 本人だけ
+  assert.ok(!canDecline({ ...ev, reservation: { ...ev.reservation, kind: 'delivery' } } as any, 'asakura')); // 本日納車は対象外
+
+  const open = await declineReservation(redis, ev as any, { id: 'asakura', name: '浅倉', rank: 'B' }, after(5));
+  assert.equal(open.status, 'active');
+  assert.equal(open.id, ev.id);                       // 受付 iPad の写真・画面はそのまま
+  assert.equal(open.startedAt, after(5));
+  assert.equal(open.reservation?.staffId, undefined);
+  assert.equal(open.winner, undefined);
+  assert.ok(!canDecline(open as any, 'asakura'));      // 2回目はない
+  assert.equal((await getResults(redis, jstDate(START))).length, 0); // 受付で決めた結果は消す
+  assert.ok(redis.store['dispatch:presses']['asakura::浅倉::B'].includes('対応中')); // 「いけない」で応答した扱い
+  assert.equal(redis.store['dispatch:mutes'].asakura, after(5) + 10 * 60_000);
+  assert.ok(!redis.store[`dispatch:finalize:${ev.id}`]);
+});
