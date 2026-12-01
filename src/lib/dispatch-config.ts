@@ -28,6 +28,7 @@ export const STAFF: readonly StaffMember[] = [
 export const KIOSK_NAMES: Readonly<Record<string, string>> = {
   motonari: '馬塚 基成',
   kyotoku:  '馬塚 教徳',
+  takahiro: '鈴木 孝宏', // 2026-12-02 ユーザー指定
 };
 
 // ─── 担当者の決め方 ───────────────────────────────
