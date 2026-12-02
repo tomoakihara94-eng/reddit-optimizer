@@ -710,3 +710,20 @@ test('展示場の台数は在庫から数え直す（D 列の別名は本名に
   assert.deepEqual(r.unknown, [{ name: 'タケヤブ', count: 1 }, { name: '新しい場所', count: 1 }].sort((a, b) => b.count - a.count || 0));
   assert.equal(r.noPlace, 1);
 });
+
+test('お客様向け在庫検索: QR のリンクは3時間、車種名のゆれをそろえる', async () => {
+  const { issueStockToken, checkStockToken, kanaNorm, STOCK_TTL_MS } = await import('./dispatch-stock');
+  const store: Record<string, any> = {};
+  const redis: any = {
+    get: async (k: string) => store[k] ?? null,
+    set: async (k: string, v: string, o?: { nx?: boolean }) => { if (o?.nx && store[k]) return null; store[k] = v; return 'OK'; },
+  };
+  const { token, url } = await issueStockToken(redis, START);
+  assert.ok(url.endsWith(`/dispatch/stock?t=${token}`));
+  assert.equal(await checkStockToken(redis, token, START + 1000), 'ok');
+  assert.equal(await checkStockToken(redis, token, START + STOCK_TTL_MS + 1), 'expired');
+  assert.equal(await checkStockToken(redis, token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'), START), 'invalid'); // 書き換えは無効
+  assert.equal(await checkStockToken(redis, null, START), 'invalid');
+  assert.equal(kanaNorm('すてっぷ わごん'), kanaNorm('ステップワゴン'));
+  assert.ok(kanaNorm('ステップワゴン　スパーダ').includes(kanaNorm('ｽﾃｯﾌﾟ')));
+});
