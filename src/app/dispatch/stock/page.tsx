@@ -62,7 +62,8 @@ function Stock() {
       if (res.status === 410 || res.status === 401) { setState('expired'); return; }
       const d = await res.json();
       setCars(d.cars); setTotal(d.total); setState('idle');
-      setTimeout(() => listTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+      // 上の写真が縮み終わってから（0.5秒）一覧の頭へ。早すぎると行き過ぎて「展示場所のご案内」が隠れる
+      setTimeout(() => listTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 550);
     } catch {
       if (my === seq.current) setState('error');
     }
@@ -76,6 +77,20 @@ function Stock() {
       years: uniq(list.map(c => c.year)).sort((a, b) => b.localeCompare(a)),
       grades: uniq(list.map(c => c.grade)).sort(),
     };
+  }, [cars]);
+
+  // 展示場所（地図の位置）ごとに、同じ車種が何台あるか（2026-12-03 ユーザー指定「まとまっている展示場を案内」）
+  //   お客様には社内の呼び名を出さないので、場所は地図の位置で見分ける
+  const spots = useMemo(() => {
+    const m = new Map<string, { map: { lat: number; lng: number }; count: number; models: Map<string, number> }>();
+    for (const c of cars ?? []) {
+      if (!c.map) continue;
+      const k = spotKey(c.map);
+      const g = m.get(k) ?? { map: c.map, count: 0, models: new Map() };
+      g.count++; g.models.set(c.model, (g.models.get(c.model) ?? 0) + 1);
+      m.set(k, g);
+    }
+    return [...m.values()].sort((a, b) => b.count - a.count);
   }, [cars]);
 
   const shown = useMemo(() => {
@@ -168,6 +183,7 @@ function Stock() {
           </div>
 
           <main className="px-5 pb-6 pt-4">
+            {state === 'idle' && spots.length > 0 ? <Spots word={word} spots={spots} /> : null}
             {state === 'loading' ? <Skeleton />
               : state === 'error' ? <Empty icon="⚠️" text="読み込めませんでした。通信状況を確かめてください。" />
               : cars && cars.length === 0 ? <Empty icon="🔍" text="見つかりませんでした。別の書き方でもお試しください（例：「ステップ」）。" />
@@ -185,8 +201,36 @@ function Stock() {
         </div>
       ) : null}
 
-      {open ? <Detail car={open} onClose={() => setOpen(null)} /> : null}
+      {open ? <Detail car={open} sameHere={open.map ? (spots.find(g => spotKey(g.map) === spotKey(open.map!))?.models.get(open.model) ?? 1) : 0} onClose={() => setOpen(null)} /> : null}
     </Shell>
+  );
+}
+
+const spotKey = (m: { lat: number; lng: number }) => `${m.lat.toFixed(5)},${m.lng.toFixed(5)}`;
+const mapLink = (m: { lat: number; lng: number }) => `https://www.google.com/maps/search/?api=1&query=${m.lat},${m.lng}`;
+
+// 検索した車種がまとまっている展示場所（多い順に3か所まで）
+function Spots({ word, spots }: { word: string; spots: { map: { lat: number; lng: number }; count: number }[] }) {
+  const top = spots.slice(0, 3);
+  return (
+    <section className="mb-5 overflow-hidden rounded-3xl border border-[#f08c00]/25 bg-gradient-to-br from-[#f08c00]/15 to-transparent p-4">
+      <p className="text-[12px] font-semibold tracking-wider text-[#ffb347]">📍 展示場所のご案内</p>
+      <p className="mt-1 text-[16px] font-bold text-white">「{word}」がいちばん多く並んでいる場所</p>
+      <ol className="mt-3 space-y-2">
+        {top.map((g, i) => (
+          <li key={spotKey(g.map)}>
+            <a href={mapLink(g.map)} target="_blank" rel="noopener noreferrer"
+              className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 transition active:scale-[0.98] ${i === 0 ? 'bg-[#f08c00] text-white shadow-lg shadow-orange-900/30' : 'bg-white/[0.06] text-white/90'}`}>
+              <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px] font-bold ${i === 0 ? 'bg-white text-[#d97a00]' : 'bg-white/10'}`}>{i + 1}</span>
+              <span className="text-[15px] font-semibold">展示場所 {i + 1}</span>
+              <span className="ml-auto text-[15px]"><span className="text-[20px] font-bold">{g.count}</span> 台</span>
+              <span className="text-[13px] opacity-80">地図 ›</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-3 text-[11px] leading-relaxed text-white/40">※地図上の位置はおおよその目安です。展示場所を移動している場合もございます。お気軽にスタッフまでお声がけください。</p>
+    </section>
   );
 }
 
@@ -259,7 +303,7 @@ function CarCard({ car: c, onOpen }: { car: Car; onOpen: () => void }) {
   );
 }
 
-function Detail({ car: c, onClose }: { car: Car; onClose: () => void }) {
+function Detail({ car: c, sameHere, onClose }: { car: Car; sameHere: number; onClose: () => void }) {
   useEffect(() => { const o = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = o; }; }, []);
   const rows: [string, string][] = ([
     ['年式', c.year], ['走行距離', kmText(c.mileage)], ['色', c.color], ['車検', c.inspection],
@@ -272,6 +316,17 @@ function Detail({ car: c, onClose }: { car: Car; onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-[fadeIn_.2s_ease-out]" onClick={onClose}>
       <div className="relative flex max-h-[92svh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] bg-[#111319] animate-[slideUp_.28s_cubic-bezier(.2,.8,.2,1)]" onClick={e => e.stopPropagation()}>
         <div className="overflow-y-auto pb-40">
+          {mapUrl ? (
+            <a href={mapUrl} target="_blank" rel="noopener noreferrer"
+              className="flex items-center gap-3 bg-gradient-to-r from-[#f08c00] to-[#ff9f1c] px-5 py-3.5 pr-12 text-white">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/20 text-xl">📍</span>
+              <span className="min-w-0">
+                <span className="block text-[12px] font-medium text-white/85">いま、この車の展示場所に</span>
+                <span className="block text-[17px] font-bold leading-tight">{c.model}が <span className="text-[22px]">{sameHere}</span> 台あります</span>
+              </span>
+              <span className="ml-auto shrink-0 rounded-full bg-white px-3 py-1.5 text-[12px] font-bold text-[#d97a00]">地図 ›</span>
+            </a>
+          ) : null}
           <div className="relative">
             <CarImage src={c.img} alt={`${c.model} ${c.grade}`} className="aspect-[16/10] w-full object-[50%_0%]" />
             <button onClick={onClose} aria-label="閉じる" className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-black/50 text-white backdrop-blur">✕</button>
