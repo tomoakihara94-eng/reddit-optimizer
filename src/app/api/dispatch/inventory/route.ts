@@ -4,6 +4,7 @@ import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { INVENTORY_META_KEY, decodeCsv, findCars, normalizeNo, parseInventory, saveInventory } from '@/lib/dispatch-inventory';
 import { ECAR_STOCK_KEY, ecarLinksFor, runEcarMatch } from '@/lib/dispatch-ecar';
+import { recountPlaces } from '@/lib/dispatch-places';
 
 // 在庫検索（2026-11-26〜）
 //   GET ?no=07-12 … その管理用番号の車（同じ番号が複数あれば全部）と最後の取り込み。営業のスマホ（X-Device-Token）か管理者だけ
@@ -39,5 +40,6 @@ export async function POST(req: NextRequest) {
   const meta = await saveInventory(redis, parsed.cars, parsed.exportedAt);
   // ecar の在庫が取り込んであれば、新しいグーネット在庫で統合し直す（新しく入った車も ecar と組めるように）
   const ecar = (await redis.exists(ECAR_STOCK_KEY)) ? await runEcarMatch(redis).catch(() => null) : null;
+  await recountPlaces(redis).catch(() => null); // 展示場の台数も数え直す
   return NextResponse.json({ success: true, meta, ...(ecar ? { ecar } : {}) });
 }

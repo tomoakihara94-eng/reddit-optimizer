@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const data = await getPlaces(redis);
-  return NextResponse.json({ at: data?.at ?? null, places: data?.places ?? [], ...(admin ? { source: await redis.get(PLACES_SOURCE_KEY) } : {}) },
+  return NextResponse.json({ at: data?.at ?? null, countedAt: data?.countedAt ?? null, places: data?.places ?? [], unknown: data?.unknown ?? [], ...(admin ? { source: await redis.get(PLACES_SOURCE_KEY) } : {}) },
     { headers: { 'Cache-Control': 'private, no-store' } });
 }
 

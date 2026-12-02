@@ -697,3 +697,16 @@ test('展示場の表: 展示場所・台数と、C 列の Google マップ（�
   assert.equal(p[3].lat, 34.7);
   assert.deepEqual(mapOf('https://maps.app.goo.gl/abc'), { url: 'https://maps.app.goo.gl/abc' });
 });
+
+test('展示場の台数は在庫から数え直す（D 列の別名は本名に合算、表にない表記は別に）', async () => {
+  const { parsePlaces, countPlaces } = await import('./dispatch-places');
+  const places = parsePlaces(['展示場所,台数,,別名', '店前,27,,店舗前', '竹やぶ,11,,"竹藪、たけやぶ"', '旧トラ,73,,'].join('\n'))!;
+  assert.deepEqual(places[1].aliases, ['竹藪', 'たけやぶ']);
+  const r = countPlaces(places, [
+    '01-01★ ●1005 展示：店前', '01-02★ 展示：店舗前 走行距離185', '01-03 展示：竹藪', '01-04 展示：ﾀｹﾔﾌﾞ',
+    '01-05 展示：旧トラ', '01-06 展示：新しい場所', '01-07★ ●車検切れ',
+  ]);
+  assert.deepEqual(r.places.map(p => [p.name, p.count]), [['店前', 2], ['竹やぶ', 1], ['旧トラ', 1]]);
+  assert.deepEqual(r.unknown, [{ name: 'タケヤブ', count: 1 }, { name: '新しい場所', count: 1 }].sort((a, b) => b.count - a.count || 0));
+  assert.equal(r.noPlace, 1);
+});

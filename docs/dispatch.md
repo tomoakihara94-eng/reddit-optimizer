@@ -166,6 +166,7 @@
 - HKSインセンの「展示場」タブ（A: 展示場所、B: 台数、C: 地図）を、アプリの「📍 展示場」に一覧で出し、押すと地図（ユーザー指定）
 - 取り込み元: そのタブだけの「ウェブに公開」リンク（`dispatch:places_source`。pubhtml も CSV に直す）。`/dispatch/inventory` で登録・今すぐ取り込み（`POST /places`）。毎朝1回 `/status` から（`syncPlacesDaily`）
 - C 列: Google マップの「地図を埋め込む」の `<iframe src="…maps/embed?pb=…!2d経度!3d緯度…">` から緯度経度、または `…/@緯度,経度,…` の URL、それ以外の地図の URL はそのまま開く（`mapOf`）。「なし」・空欄は地図なし
+- 台数（2026-12-02〜）: 表の B 列は使わず、グーネット在庫の管理用番号「展示：◯◯」を数え直す（`countPlaces`、NFKC で全角半角をそろえる）。D 列「別名」（「、」区切り）は本名に合算（例 店前 ← 店舗前）。表にない表記は `unknown` で返す。数え直すのは在庫の取り込み時と表の取り込み時（`recountPlaces`）
 - `GET /places` は営業のスマホ（X-Device-Token）か管理者だけ（敷地の場所なので公開しない）
 
 ## 投票率（`src/lib/dispatch-stats.ts`、2026-11-04〜）
