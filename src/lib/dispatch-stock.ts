@@ -8,6 +8,7 @@ import { getPlaces, placeOfMemo } from './dispatch-places';
 //   店内の QR（営業アプリの「展示場」・受付 iPad）を読むと /dispatch/stock?t=… が開き、車種で探す → 色・年式・グレードで絞り込み・価格／走行距離で並べ替え
 //   → 車を選ぶと ecar のページと、展示場所の地図（Google マップのピンだけ。社内の呼び名は出さない＝ユーザー指定）
 //   QR のリンクは3時間で使えなくなる（ユーザー指定。店で読んだ人だけ。SNS などに出回っても見られない）
+//   出す車: 展示場所の地図がある車だけ（2026-12-02 ユーザー指定）。台数・人気の車種もその中で数える
 //   見せないもの: 管理用番号（社内メモ）・車台番号・在庫ID・掲載の有無など社内の欄
 const SECRET_KEY = 'dispatch:stock_secret'; // 署名の鍵（最初に1回だけ作る。ここ以外では使わない）
 export const STOCK_TTL_MS = 3 * 3600_000;
@@ -82,8 +83,10 @@ async function allPublic(redis: Redis): Promise<PublicCar[]> {
       priceNum: num(c.total) ?? num(c.price), kmNum: km(c.mileage), yearNum: num(c.year),
     };
   });
-  cache = { version, cars: out };
-  return out;
+  // 展示場所の地図がない車はお客様に出さない（2026-12-02 ユーザー指定。お店で見つけられないため）
+  const located = out.filter(c => c.map);
+  cache = { version, cars: located };
+  return located;
 }
 
 // 車種（メーカー名・グレードでも）で探す。並び替え・絞り込みはページ側
