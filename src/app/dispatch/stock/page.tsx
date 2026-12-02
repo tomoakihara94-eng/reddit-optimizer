@@ -3,31 +3,36 @@
 //   車種で探す → 色・年式・グレードで絞り込み、安い／高い・走行距離の短い／長い・年式の新しい順に並べ替え
 //   → 車を選ぶと ecar のページと、展示場所の地図（Google マップのピン。社内の呼び名は出さない）
 //   リンク（?t=）は3時間で使えなくなる。期限切れなら「もう一度 QR を読んでください」
+//   2026-12-02 デザインを刷新（ユーザー指定「もっと現代的に」）: 夕日のショールームの写真（Midjourney、public/dispatch/stock-hero.webp）の上に検索、
+//   暗い背景にオレンジ、車の写真（ecar の1枚目）のカード、下から出る詳細
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 type Car = {
   id: string; maker: string; model: string; grade: string; gradeInfo: string; year: string; mileage: string; color: string;
   inspection: string; price: string; total: string; repair: string; door: string; displacement: string; fuel: string;
-  features: string[]; catchCopy: string; ecarUrl?: string; map?: { lat: number; lng: number };
+  features: string[]; catchCopy: string; ecarUrl?: string; img?: string; map?: { lat: number; lng: number };
   priceNum: number | null; kmNum: number | null; yearNum: number | null;
 };
 type Sort = 'cheap' | 'expensive' | 'kmShort' | 'kmLong' | 'new';
 const SORTS: { key: Sort; label: string }[] = [
   { key: 'cheap', label: '安い順' }, { key: 'expensive', label: '高い順' },
-  { key: 'kmShort', label: '走行距離の短い順' }, { key: 'kmLong', label: '走行距離の長い順' }, { key: 'new', label: '年式の新しい順' },
+  { key: 'kmShort', label: '走行距離 短い' }, { key: 'kmLong', label: '走行距離 長い' }, { key: 'new', label: '年式 新しい' },
 ];
-const ORANGE = '#f08c00';
+const kmText = (m: string) => (m ? `${m.replace(/K$/i, '')}km` : '');
+const manYen = (s: string) => { const m = /([\d.]+)\s*万円/.exec(s ?? ''); return m ? m[1] : null; };
 
 export default function StockPage() {
-  return <Suspense fallback={null}><Stock /></Suspense>;
+  return <Suspense fallback={<div className="min-h-screen bg-[#0b0d12]" />}><Stock /></Suspense>;
 }
 
 function Stock() {
   const t = useSearchParams().get('t') ?? '';
   const [q, setQ] = useState('');
+  const [word, setWord] = useState('');
   const [cars, setCars] = useState<Car[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [intro, setIntro] = useState<{ total: number; popular: { model: string; count: number }[] } | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'expired' | 'error'>('idle');
   const [sort, setSort] = useState<Sort>('cheap');
   const [color, setColor] = useState('');
@@ -35,20 +40,29 @@ function Stock() {
   const [grade, setGrade] = useState('');
   const [open, setOpen] = useState<Car | null>(null);
   const seq = useRef(0);
+  const listTop = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { if (!t) setState('expired'); }, [t]);
+  useEffect(() => {
+    if (!t) return; // 印がなければ下で「期限切れ」を出す
+    fetch(`/api/dispatch/stock?t=${encodeURIComponent(t)}`).then(async r => {
+      if (r.status === 410 || r.status === 401) { setState('expired'); return; }
+      setIntro(await r.json());
+    }).catch(() => {});
+  }, [t]);
 
-  const search = async (word: string) => {
-    const w = word.trim();
+  const search = async (w0: string) => {
+    const w = w0.trim();
     if (!w || !t) return;
     const my = ++seq.current;
-    setState('loading'); setColor(''); setYear(''); setGrade('');
+    setQ(w); setWord(w); setState('loading'); setColor(''); setYear(''); setGrade('');
+    (document.activeElement as HTMLElement | null)?.blur();
     try {
       const res = await fetch(`/api/dispatch/stock?t=${encodeURIComponent(t)}&q=${encodeURIComponent(w)}`);
       if (my !== seq.current) return;
       if (res.status === 410 || res.status === 401) { setState('expired'); return; }
       const d = await res.json();
       setCars(d.cars); setTotal(d.total); setState('idle');
+      setTimeout(() => listTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     } catch {
       if (my === seq.current) setState('error');
     }
@@ -77,87 +91,98 @@ function Stock() {
     return [...list].sort(by[sort]);
   }, [cars, sort, color, year, grade]);
 
-  if (state === 'expired') {
+  if (state === 'expired' || !t) {
     return (
       <Shell>
-        <div className="mt-24 text-center px-6">
-          <p className="text-5xl mb-4">⌛</p>
-          <h1 className="text-xl font-bold text-slate-800">ページの有効期限が切れました</h1>
-          <p className="text-slate-500 mt-3 leading-relaxed">お手数ですが、店内の QR コードをもう一度読み取ってください。</p>
+        <div className="relative h-[100svh] overflow-hidden">
+          <img src="/dispatch/stock-hero.webp" alt="" className="absolute inset-0 h-full w-full object-cover opacity-50" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-[#0b0d12]/70 to-[#0b0d12]" />
+          <div className="relative flex h-full flex-col items-center justify-center px-8 text-center">
+            <div className="mb-6 grid h-16 w-16 place-items-center rounded-2xl bg-white/10 text-3xl backdrop-blur">⌛</div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">ページの有効期限が切れました</h1>
+            <p className="mt-3 text-[15px] leading-relaxed text-white/60">お手数ですが、店内の QR コードを<br />もう一度読み取ってください。</p>
+          </div>
         </div>
       </Shell>
     );
   }
 
-  const select = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[15px] text-slate-800';
+  const searched = cars !== null || state === 'loading';
   return (
     <Shell>
-      <header className="px-5 pt-8 pb-4">
-        <p className="text-xs tracking-[0.3em] font-semibold" style={{ color: ORANGE }}>MATSUSHITA MOTORS</p>
-        <h1 className="text-2xl font-bold text-slate-900 mt-1">在庫を探す</h1>
-      </header>
-
-      <form className="px-5" onSubmit={e => { e.preventDefault(); search(q); }}>
-        <label className="text-sm font-semibold text-slate-600">見たい車種は？</label>
-        <div className="mt-2 flex gap-2">
-          <input value={q} onChange={e => setQ(e.target.value)} enterKeyHint="search" placeholder="例：ステップワゴン"
-            className="flex-1 min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-[17px] text-slate-900 shadow-sm outline-none focus:border-orange-400" />
-          <button type="submit" className="shrink-0 rounded-2xl px-5 text-white font-bold text-[16px] shadow-sm" style={{ background: ORANGE }}>検索</button>
-        </div>
-      </form>
-
-      {cars && cars.length > 0 ? (
-        <section className="px-5 mt-5 grid grid-cols-2 gap-2">
-          <div className="col-span-2">
-            <select className={select} value={sort} onChange={e => setSort(e.target.value as Sort)} aria-label="並び替え">
-              {SORTS.map(s => <option key={s.key} value={s.key}>並び替え：{s.label}</option>)}
-            </select>
+      {/* ヒーロー（夕日のショールーム） */}
+      <section className={`relative overflow-hidden transition-[height] duration-500 ${searched ? 'h-[300px]' : 'h-[78svh] min-h-[520px]'}`}>
+        <img src="/dispatch/stock-hero.webp" alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_60%] scale-105" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/10 to-[#0b0d12]" />
+        <div className="relative flex h-full flex-col px-5 pt-[max(env(safe-area-inset-top),20px)]">
+          <p className="text-[11px] font-semibold tracking-[0.35em] text-white/80">MATSUSHITA MOTORS</p>
+          <div className="mt-auto pb-6">
+            {!searched ? (
+              <>
+                <h1 className="text-[34px] font-bold leading-[1.15] tracking-tight text-white drop-shadow">あなたの一台を、<br />いま探そう。</h1>
+                <p className="mt-3 text-sm text-white/70">{intro ? `在庫 ${intro.total.toLocaleString()} 台からお探しいただけます` : '　'}</p>
+              </>
+            ) : null}
+            <SearchBar value={q} onChange={setQ} onSubmit={() => search(q)} />
           </div>
-          <select className={select} value={color} onChange={e => setColor(e.target.value)} aria-label="色">
-            <option value="">色：すべて</option>{options.colors.map(o => <option key={o}>{o}</option>)}
-          </select>
-          <select className={select} value={year} onChange={e => setYear(e.target.value)} aria-label="年式">
-            <option value="">年式：すべて</option>{options.years.map(o => <option key={o}>{o}</option>)}
-          </select>
-          <div className="col-span-2">
-            <select className={select} value={grade} onChange={e => setGrade(e.target.value)} aria-label="グレード">
-              <option value="">グレード：すべて</option>{options.grades.map(o => <option key={o}>{o}</option>)}
-            </select>
+        </div>
+      </section>
+
+      {/* 人気の車種（検索の前） */}
+      {!searched && intro?.popular.length ? (
+        <section className="px-5 pb-12 -mt-1">
+          <p className="mb-3 text-xs font-semibold tracking-[0.2em] text-white/40">POPULAR</p>
+          <div className="flex flex-wrap gap-2">
+            {intro.popular.map(p => (
+              <button key={p.model} onClick={() => search(p.model)}
+                className="rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-[14px] text-white/90 backdrop-blur transition active:scale-95">
+                {p.model}<span className="ml-1.5 text-white/40">{p.count}</span>
+              </button>
+            ))}
           </div>
         </section>
       ) : null}
 
-      <main className="px-5 mt-4 pb-16">
-        {state === 'loading' ? <p className="text-center text-slate-400 py-10">探しています…</p>
-          : state === 'error' ? <p className="text-center text-rose-500 py-10">読み込めませんでした。通信状況を確かめてください。</p>
-          : cars === null ? <p className="text-center text-slate-400 py-10 leading-relaxed">車種の名前を入れて「検索」を押してください。<br />一部だけでも探せます（例：「ステップ」）</p>
-          : cars.length === 0 ? <p className="text-center text-slate-500 py-10">見つかりませんでした。別の書き方でもお試しください。</p>
-          : (
-            <>
-              <p className="text-sm text-slate-500 mb-3">{shown.length}台{shown.length !== total ? `（全${total}台中）` : ''}</p>
-              <ul className="space-y-3">
-                {shown.map(c => (
-                  <li key={c.id}>
-                    <button onClick={() => setOpen(c)} className="w-full text-left rounded-2xl bg-white border border-slate-100 shadow-sm px-4 py-3.5 active:scale-[0.99] transition">
-                      <p className="text-xs text-slate-400">{c.maker}</p>
-                      <p className="text-[17px] font-bold text-slate-900 leading-snug">{c.model} <span className="font-semibold text-slate-700">{c.grade}</span></p>
-                      <p className="text-sm text-slate-500 mt-1">{[c.year, c.mileage && `${c.mileage.replace(/K$/, '')}km`, c.color].filter(Boolean).join('・')}</p>
-                      <div className="flex items-end justify-between mt-2">
-                        <p className="text-sm text-slate-500">支払総額 <span className="text-xl font-bold" style={{ color: ORANGE }}>{c.total || '—'}</span></p>
-                        <span className="text-slate-300 text-xl">›</span>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-      </main>
+      {searched ? (
+        <div ref={listTop} className="scroll-mt-0">
+          {/* 並び替え・絞り込み（上に貼り付く） */}
+          <div className="sticky top-0 z-30 border-b border-white/5 bg-[#0b0d12]/85 px-5 pb-3 pt-3 backdrop-blur-xl">
+            <div className="flex items-baseline justify-between">
+              <p className="text-[15px] font-semibold text-white">「{word}」<span className="ml-1 text-white/50">{shown.length}台{shown.length !== total ? ` / ${total}` : ''}</span></p>
+            </div>
+            <div className="no-scrollbar -mx-5 mt-3 flex gap-2 overflow-x-auto px-5">
+              {SORTS.map(s => (
+                <button key={s.key} onClick={() => setSort(s.key)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition ${sort === s.key ? 'bg-[#f08c00] text-white' : 'bg-white/[0.07] text-white/70'}`}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            {cars && cars.length > 1 ? (
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                <Pick label="色" value={color} set={setColor} options={options.colors} />
+                <Pick label="年式" value={year} set={setYear} options={options.years} />
+                <Pick label="グレード" value={grade} set={setGrade} options={options.grades} />
+              </div>
+            ) : null}
+          </div>
 
-      {cars && cars.length > 0 ? (
-        <p className="px-5 pb-10 -mt-10 text-xs text-slate-400 leading-relaxed">
-          ※掲載内容は当店の在庫情報をもとに表示しています。商談中・ご成約済みとなっている場合や、価格・内容が変更となっている場合がございます。最新の状況はスタッフまでお問い合わせください。
-        </p>
+          <main className="px-5 pb-6 pt-4">
+            {state === 'loading' ? <Skeleton />
+              : state === 'error' ? <Empty icon="⚠️" text="読み込めませんでした。通信状況を確かめてください。" />
+              : cars && cars.length === 0 ? <Empty icon="🔍" text="見つかりませんでした。別の書き方でもお試しください（例：「ステップ」）。" />
+              : (
+                <ul className="grid gap-4">
+                  {shown.map(c => <CarCard key={c.id} car={c} onOpen={() => setOpen(c)} />)}
+                </ul>
+              )}
+            {cars && cars.length > 0 ? (
+              <p className="mt-8 text-[11px] leading-relaxed text-white/35">
+                ※掲載内容は当店の在庫情報をもとに表示しています。商談中・ご成約済みとなっている場合や、価格・内容が変更となっている場合がございます。最新の状況はスタッフまでお問い合わせください。
+              </p>
+            ) : null}
+          </main>
+        </div>
       ) : null}
 
       {open ? <Detail car={open} onClose={() => setOpen(null)} /> : null}
@@ -165,61 +190,182 @@ function Stock() {
   );
 }
 
+function SearchBar({ value, onChange, onSubmit }: { value: string; onChange: (v: string) => void; onSubmit: () => void }) {
+  return (
+    <form className="mt-5" onSubmit={e => { e.preventDefault(); onSubmit(); }}>
+      <label className="mb-2 block text-[13px] font-medium text-white/70">見たい車種は？</label>
+      <div className="flex items-center gap-2 rounded-2xl border border-white/20 bg-white/15 p-1.5 pl-4 shadow-2xl shadow-black/30 backdrop-blur-xl">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" className="shrink-0 text-white/70"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" /><path d="m20 20-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        <input value={value} onChange={e => onChange(e.target.value)} enterKeyHint="search" placeholder="例：ステップワゴン"
+          className="min-w-0 flex-1 bg-transparent py-2.5 text-[17px] text-white placeholder-white/50 outline-none" />
+        <button type="submit" className="shrink-0 rounded-xl bg-[#f08c00] px-5 py-2.5 text-[15px] font-bold text-white shadow-lg shadow-orange-900/40 transition active:scale-95">検索</button>
+      </div>
+    </form>
+  );
+}
+
+function Pick({ label, value, set, options }: { label: string; value: string; set: (v: string) => void; options: string[] }) {
+  return (
+    <div className="relative">
+      <select value={value} onChange={e => set(e.target.value)} aria-label={label}
+        className={`w-full appearance-none truncate rounded-xl border px-3 py-2 pr-7 text-[13px] outline-none ${value ? 'border-[#f08c00]/60 bg-[#f08c00]/15 text-white' : 'border-white/10 bg-white/[0.05] text-white/70'}`}>
+        <option value="">{label}：すべて</option>
+        {options.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-white/40">▼</span>
+    </div>
+  );
+}
+
+function CarImage({ src, alt, className }: { src?: string; alt: string; className: string }) {
+  const [ok, setOk] = useState(!!src);
+  return ok && src
+    ? <img src={src} alt={alt} loading="lazy" onError={() => setOk(false)} className={`${className} object-cover`} />
+    : (
+      <div className={`${className} grid place-items-center bg-gradient-to-br from-[#1c2029] to-[#12151c]`}>
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" className="text-white/15"><path d="M5 13l1.5-4.5A2 2 0 0 1 8.4 7h7.2a2 2 0 0 1 1.9 1.5L19 13m-14 0h14m-14 0v4h2v-1h10v1h2v-4M7.5 15h.01M16.5 15h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </div>
+    );
+}
+
+function CarCard({ car: c, onOpen }: { car: Car; onOpen: () => void }) {
+  const total = manYen(c.total);
+  return (
+    <li>
+      <button onClick={onOpen} className="group w-full overflow-hidden rounded-3xl border border-white/[0.06] bg-[#14171f] text-left shadow-xl shadow-black/20 transition active:scale-[0.985]">
+        <div className="relative">
+          {/* ecar の写真は下に店の帯が入っているので、上寄せで切り取る */}
+          <CarImage src={c.img} alt={`${c.model} ${c.grade}`} className="aspect-[16/9] w-full object-[50%_0%]" />
+          {c.year ? <span className="absolute left-3 top-3 rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">{c.year}</span> : null}
+        </div>
+        <div className="px-4 pb-4 pt-3">
+          <p className="text-[11px] tracking-wider text-white/40">{c.maker}</p>
+          <p className="text-[18px] font-bold leading-snug text-white">{c.model}</p>
+          <p className="truncate text-[13px] text-white/60">{c.grade}</p>
+          <div className="mt-3 flex items-end justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {[kmText(c.mileage), c.color].filter(Boolean).map(x => (
+                <span key={x} className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/60">{x}</span>
+              ))}
+            </div>
+            <div className="shrink-0 text-right">
+              <p className="text-[10px] text-white/40">支払総額</p>
+              <p className="text-[24px] font-bold leading-none tracking-tight text-[#ff9f1c]">{total ?? '—'}<span className="ml-0.5 text-[12px] font-semibold">{total ? '万円' : ''}</span></p>
+            </div>
+          </div>
+        </div>
+      </button>
+    </li>
+  );
+}
+
 function Detail({ car: c, onClose }: { car: Car; onClose: () => void }) {
+  useEffect(() => { const o = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = o; }; }, []);
   const rows: [string, string][] = ([
-    ['年式', c.year], ['走行距離', c.mileage ? `${c.mileage.replace(/K$/, '')}km` : ''], ['色', c.color], ['車検', c.inspection],
+    ['年式', c.year], ['走行距離', kmText(c.mileage)], ['色', c.color], ['車検', c.inspection],
     ['本体価格', c.price], ['支払総額', c.total], ['修復歴', c.repair], ['排気量', c.displacement ? `${c.displacement}cc` : ''],
     ['燃料', c.fuel], ['ドア', c.door],
   ] as [string, string][]).filter(([, v]) => v);
   const mapUrl = c.map ? `https://www.google.com/maps/search/?api=1&query=${c.map.lat},${c.map.lng}` : null;
+  const total = manYen(c.total);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={onClose}>
-      <div className="w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl bg-white px-5 pt-3 pb-8" onClick={e => e.stopPropagation()}>
-        <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-200 mb-4" />
-        <p className="text-xs text-slate-400">{c.maker}</p>
-        <h2 className="text-xl font-bold text-slate-900 leading-snug">{c.model}</h2>
-        <p className="text-[15px] font-semibold text-slate-700">{c.grade}</p>
-        {c.catchCopy ? <p className="text-sm text-slate-500 mt-2">{c.catchCopy}</p> : null}
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-[fadeIn_.2s_ease-out]" onClick={onClose}>
+      <div className="relative flex max-h-[92svh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] bg-[#111319] animate-[slideUp_.28s_cubic-bezier(.2,.8,.2,1)]" onClick={e => e.stopPropagation()}>
+        <div className="overflow-y-auto pb-40">
+          <div className="relative">
+            <CarImage src={c.img} alt={`${c.model} ${c.grade}`} className="aspect-[16/10] w-full object-[50%_0%]" />
+            <button onClick={onClose} aria-label="閉じる" className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-black/50 text-white backdrop-blur">✕</button>
+          </div>
+          <div className="px-5 pt-4">
+            <p className="text-[12px] tracking-wider text-white/40">{c.maker}</p>
+            <h2 className="text-[26px] font-bold leading-tight tracking-tight text-white">{c.model}</h2>
+            <p className="mt-0.5 text-[15px] text-white/70">{c.grade}</p>
+            <div className="mt-4 flex items-end gap-4 rounded-2xl bg-white/[0.04] p-4">
+              <div>
+                <p className="text-[11px] text-white/40">支払総額</p>
+                <p className="text-[32px] font-bold leading-none tracking-tight text-[#ff9f1c]">{total ?? c.total}<span className="ml-1 text-[14px]">{total ? '万円' : ''}</span></p>
+              </div>
+              {c.price ? <p className="pb-1 text-[12px] text-white/50">本体 {c.price}</p> : null}
+            </div>
+            {c.catchCopy ? <p className="mt-4 text-[14px] leading-relaxed text-white/70">{c.catchCopy}</p> : null}
 
-        <div className="mt-4 space-y-2">
-          {c.ecarUrl ? (
-            <a href={c.ecarUrl} target="_blank" rel="noopener noreferrer" className="block w-full rounded-2xl py-3.5 text-center text-white font-bold" style={{ background: ORANGE }}>
-              写真・詳しい情報を見る（ecar）
-            </a>
-          ) : null}
-          {mapUrl ? (
-            <>
-              <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="block w-full rounded-2xl py-3.5 text-center font-bold border-2" style={{ borderColor: ORANGE, color: ORANGE }}>
-                📍 展示場所を地図で見る
-              </a>
-              {/* 位置の誤差・展示場所の移動についての注意（2026-12-02 ユーザー指定。誤認を招かないよう「目安」であることを明示） */}
-              <p className="text-xs text-slate-500 leading-relaxed px-1">
-                ※地図上の位置はおおよその目安です。実際の展示位置と多少異なる場合や、展示場所を移動している場合がございます。お車が見つからないときは、お気軽にスタッフまでお声がけください。
-              </p>
-            </>
-          ) : (
-            <p className="rounded-2xl bg-slate-50 py-3 text-center text-sm text-slate-500">展示場所はスタッフにお尋ねください</p>
-          )}
+            <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-2xl bg-white/[0.06]">
+              {rows.map(([k, v]) => (
+                <div key={k} className="bg-[#111319] px-4 py-3">
+                  <dt className="text-[11px] text-white/40">{k}</dt>
+                  <dd className="mt-0.5 text-[14px] text-white">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {c.gradeInfo ? <p className="mt-4 text-[13px] leading-relaxed text-white/60">{c.gradeInfo}</p> : null}
+            {c.features.length ? (
+              <>
+                <p className="mt-6 text-[11px] font-semibold tracking-[0.2em] text-white/40">EQUIPMENT</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {c.features.map(f => <span key={f} className="rounded-full border border-white/10 px-2.5 py-1 text-[12px] text-white/70">{f}</span>)}
+                </div>
+              </>
+            ) : null}
+          </div>
         </div>
 
-        <dl className="mt-5 divide-y divide-slate-100 border-y border-slate-100">
-          {rows.map(([k, v]) => (
-            <div key={k} className="flex py-2.5 text-[15px]"><dt className="w-24 shrink-0 text-slate-500">{k}</dt><dd className="text-slate-900">{v}</dd></div>
-          ))}
-        </dl>
-        {c.gradeInfo ? <p className="mt-3 text-sm text-slate-600 leading-relaxed">{c.gradeInfo}</p> : null}
-        {c.features.length ? (
-          <>
-            <p className="mt-4 text-xs font-semibold text-slate-400 tracking-wider">装備</p>
-            <p className="mt-1 text-sm text-slate-700 leading-relaxed">{c.features.join('・')}</p>
-          </>
-        ) : null}
-        <button onClick={onClose} className="mt-6 w-full rounded-2xl bg-slate-100 py-3 font-semibold text-slate-700">閉じる</button>
+        {/* 下に固定のボタン */}
+        <div className="absolute inset-x-0 bottom-0 border-t border-white/5 bg-[#111319]/90 px-5 pb-[max(env(safe-area-inset-bottom),16px)] pt-3 backdrop-blur-xl">
+          <div className="flex gap-2">
+            {c.ecarUrl ? (
+              <a href={c.ecarUrl} target="_blank" rel="noopener noreferrer" className="flex-1 rounded-2xl bg-[#f08c00] py-3.5 text-center text-[15px] font-bold text-white shadow-lg shadow-orange-900/40">
+                写真・詳細を見る
+              </a>
+            ) : null}
+            {mapUrl ? (
+              <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="flex-1 rounded-2xl border border-white/15 bg-white/[0.06] py-3.5 text-center text-[15px] font-bold text-white">
+                📍 展示場所
+              </a>
+            ) : null}
+          </div>
+          {/* 位置の誤差・展示場所の移動についての注意（誤認を招かないよう「目安」であることを明示） */}
+          <p className="mt-2 text-[11px] leading-relaxed text-white/40">
+            {mapUrl
+              ? '※地図上の位置はおおよその目安です。実際の展示位置と多少異なる場合や、展示場所を移動している場合がございます。お車が見つからないときは、お気軽にスタッフまでお声がけください。'
+              : '※展示場所はスタッフにお尋ねください。'}
+          </p>
+        </div>
       </div>
     </div>
   );
 }
 
+function Skeleton() {
+  return (
+    <ul className="grid gap-4">
+      {[0, 1, 2].map(i => (
+        <li key={i} className="overflow-hidden rounded-3xl bg-[#14171f]">
+          <div className="aspect-[16/10] w-full animate-pulse bg-white/[0.04]" />
+          <div className="space-y-2 p-4"><div className="h-4 w-1/2 animate-pulse rounded bg-white/[0.06]" /><div className="h-3 w-1/3 animate-pulse rounded bg-white/[0.04]" /></div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Empty({ icon, text }: { icon: string; text: string }) {
+  return (
+    <div className="py-16 text-center">
+      <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-white/[0.06] text-2xl">{icon}</div>
+      <p className="text-[14px] leading-relaxed text-white/60">{text}</p>
+    </div>
+  );
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-screen bg-[#f6f7fa] max-w-lg mx-auto">{children}</div>;
+  return (
+    <div className="min-h-screen bg-[#0b0d12] font-sans antialiased">
+      <style>{`
+        @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes slideUp { from { transform: translateY(40px); opacity: .6 } to { transform: none; opacity: 1 } }
+        .no-scrollbar::-webkit-scrollbar { display: none } .no-scrollbar { scrollbar-width: none }
+      `}</style>
+      <div className="mx-auto max-w-lg">{children}</div>
+    </div>
+  );
 }

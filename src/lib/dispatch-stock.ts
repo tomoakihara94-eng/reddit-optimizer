@@ -46,6 +46,7 @@ export type PublicCar = {
   id: string; maker: string; model: string; grade: string; gradeInfo: string; year: string; mileage: string; color: string;
   inspection: string; price: string; total: string; repair: string; door: string; displacement: string; fuel: string;
   features: string[]; catchCopy: string; gooUrl?: string; ecarUrl?: string; map?: { lat: number; lng: number };
+  img?: string; // ecar の1枚目の写真（ecar と組めた車だけ。自社サイトの画像。2026-12-02〜）
   priceNum: number | null; kmNum: number | null; yearNum: number | null;
 };
 
@@ -77,7 +78,7 @@ async function allPublic(redis: Redis): Promise<PublicCar[]> {
       maker: c.maker, model: c.model, grade: c.grade, gradeInfo: c.gradeInfo, year: c.year, mileage: c.mileage, color: c.color,
       inspection: c.inspection, price: c.price, total: c.total, repair: c.repair, door: c.door, displacement: c.displacement, fuel: c.fuel,
       features: c.features, catchCopy: c.catchCopy,
-      ...(gooUrlOf(c) ? { gooUrl: gooUrlOf(c) } : {}), ...(link ? { ecarUrl: link.url } : {}), ...(map ? { map } : {}),
+      ...(gooUrlOf(c) ? { gooUrl: gooUrlOf(c) } : {}), ...(link ? { ecarUrl: link.url, img: `https://www.ecar.co.jp/img_webp/${link.id}_1big.webp` } : {}), ...(map ? { map } : {}),
       priceNum: num(c.total) ?? num(c.price), kmNum: km(c.mileage), yearNum: num(c.year),
     };
   });
@@ -90,4 +91,15 @@ export async function searchStock(redis: Redis, q: string): Promise<PublicCar[]>
   const k = kanaNorm(q);
   if (!k) return [];
   return (await allPublic(redis)).filter(c => kanaNorm(`${c.model}${c.maker}`).includes(k) || kanaNorm(c.grade).includes(k));
+}
+
+// よく見られそうな車種（在庫の多い順）。検索の前に「人気の車種」として出す
+export async function popularModels(redis: Redis, n = 12): Promise<{ model: string; count: number }[]> {
+  const counts = new Map<string, number>();
+  for (const c of await allPublic(redis)) if (c.model) counts.set(c.model, (counts.get(c.model) ?? 0) + 1);
+  return [...counts].map(([model, count]) => ({ model, count })).sort((a, b) => b.count - a.count).slice(0, n);
+}
+
+export async function stockCount(redis: Redis): Promise<number> {
+  return (await allPublic(redis)).length;
 }
