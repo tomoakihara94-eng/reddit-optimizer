@@ -167,6 +167,7 @@
 - 取り込み元: そのタブだけの「ウェブに公開」リンク（`dispatch:places_source`。pubhtml も CSV に直す）。`/dispatch/inventory` で登録・今すぐ取り込み（`POST /places`）。毎朝1回 `/status` から（`syncPlacesDaily`）
 - C 列: Google マップの「地図を埋め込む」の `<iframe src="…maps/embed?pb=…!2d経度!3d緯度…">` から緯度経度、または `…/@緯度,経度,…` の URL、それ以外の地図の URL はそのまま開く（`mapOf`）。「なし」・空欄は地図なし
 - 台数（2026-12-02〜）: 表の B 列は使わず、グーネット在庫の管理用番号「展示：◯◯」を数え直す（`countPlaces`、NFKC で全角半角をそろえる）。D 列「別名」（「、」区切り）は本名に合算（例 店前 ← 店舗前）。表にない表記は `unknown` で返す。数え直すのは在庫の取り込み時と表の取り込み時（`recountPlaces`）
+- スプレッドシートへの書き戻し（2026-12-02〜）: 表側の Apps Script（`docs/places-sheet.gs`）が毎日9時台とメニュー「差配 → 展示場を更新」で `GET /places-sheet`（ヘッダー `X-Sheet-Key` ＝ 環境変数 `DISPATCH_SHEET_KEY`、台数を読むだけ）を読み、B 列に今の台数・表にない場所を下に足す。サーバーに Google の鍵は置かない
 - `GET /places` は営業のスマホ（X-Device-Token）か管理者だけ（敷地の場所なので公開しない）
 
 ## 投票率（`src/lib/dispatch-stats.ts`、2026-11-04〜）
