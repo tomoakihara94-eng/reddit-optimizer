@@ -161,6 +161,13 @@
 - 検索: `GET /inventory?no=` の車に `ecarUrl`・`ecarLevel` を付ける
 - 精度の確認（2026-12-02）: ユーザーの「個車データ統合_20261130.xlsx」（11/30 の在庫）と、12/02 の在庫で組んだ結果を比べて 1045件一致・81件違い。違いはほぼ色・価格まで同じ兄弟車（どちらも決めきれない）で、それらは「要確認」になる
 
+## 展示場（`src/lib/dispatch-places.ts`、2026-12-02〜）
+
+- HKSインセンの「展示場」タブ（A: 展示場所、B: 台数、C: 地図）を、アプリの「📍 展示場」に一覧で出し、押すと地図（ユーザー指定）
+- 取り込み元: そのタブだけの「ウェブに公開」リンク（`dispatch:places_source`。pubhtml も CSV に直す）。`/dispatch/inventory` で登録・今すぐ取り込み（`POST /places`）。毎朝1回 `/status` から（`syncPlacesDaily`）
+- C 列: Google マップの「地図を埋め込む」の `<iframe src="…maps/embed?pb=…!2d経度!3d緯度…">` から緯度経度、または `…/@緯度,経度,…` の URL、それ以外の地図の URL はそのまま開く（`mapOf`）。「なし」・空欄は地図なし
+- `GET /places` は営業のスマホ（X-Device-Token）か管理者だけ（敷地の場所なので公開しない）
+
 ## 投票率（`src/lib/dispatch-stats.ts`、2026-11-04〜）
 
 - 投票率 = 応答した回数 ÷ 通知が届いた回数（営業ごと・日ごと）。`GET /stats?days=1|7|30`（管理者）が投票率 `rate` と当選率 `winRate` を返す

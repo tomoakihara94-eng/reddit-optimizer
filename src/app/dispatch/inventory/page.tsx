@@ -57,6 +57,34 @@ export default function InventoryUploadPage() {
     }
   };
 
+  // 展示場（HKSインセンの「展示場」タブ）
+  const [placeLink, setPlaceLink] = useState<string | null>(null);
+  const [placeBusy, setPlaceBusy] = useState(false);
+  const [placeMsg, setPlaceMsg] = useState<Msg>(null);
+  const loadPlaces = async () => {
+    if (!pin) return;
+    const res = await fetch('/api/dispatch/places', { headers: { 'X-Admin-Pin': pin } });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { setPlaceMsg({ ok: false, text: '読み込めませんでした（暗証番号を確かめてください）' }); return; }
+    setPlaceLink(d.source ?? '');
+    setPlaceMsg(d.at ? { ok: true, text: `取り込み済み：${d.places.length}か所（${new Date(d.at).toLocaleString('ja-JP')}）` } : null);
+  };
+  const syncPlacesNow = async () => {
+    if (!pin || placeLink === null) return;
+    setPlaceBusy(true); setPlaceMsg(null);
+    try {
+      const res = await fetch('/api/dispatch/places', {
+        method: 'POST', headers: { 'X-Admin-Pin': pin, 'Content-Type': 'application/json' }, body: JSON.stringify({ source: placeLink }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401) setPlaceMsg({ ok: false, text: '暗証番号が違います' });
+      else if (!res.ok || d.error) setPlaceMsg({ ok: false, text: d.error ?? `取り込めませんでした（${res.status}）` });
+      else setPlaceMsg({ ok: true, text: `${d.count}か所を取り込みました（地図あり ${d.withMap}か所）` });
+    } finally {
+      setPlaceBusy(false);
+    }
+  };
+
   const upload = async () => {
     if (!file || !pin) return;
     setBusy(true); setMsg(null);
@@ -140,7 +168,7 @@ export default function InventoryUploadPage() {
       <div className="w-full max-w-lg space-y-6 text-white">
         <div>
           <p className="text-indigo-400/60 text-xs tracking-[0.3em] uppercase mb-1">Import</p>
-          <h1 className="text-2xl font-bold">在庫・ecar・公休の取り込み</h1>
+          <h1 className="text-2xl font-bold">在庫・ecar・展示場・公休の取り込み</h1>
           <p className="text-white/60 text-sm mt-2">差配システムの管理者用です。最初に管理者の暗証番号を入れてください。</p>
         </div>
 
@@ -196,6 +224,24 @@ export default function InventoryUploadPage() {
             統合し直す（取り込み済みの ecar 在庫で）
           </button>
           {note(ecarMsg)}
+        </section>
+
+        <h2 className="text-lg font-bold pt-2">📍 展示場</h2>
+        <section className={card}>
+          <p className="text-white/60 text-sm leading-relaxed">
+            HKSインセンの「展示場」タブ（A: 展示場所、B: 台数、C: 地図）をアプリの「📍 展示場」に出します。そのタブだけを「ファイル → 共有 → ウェブに公開」で公開し、出たリンクを貼ってください（ファイル全体の共有は変えない）。毎朝自動で取り込み直します。C 列は Google マップの「地図を埋め込む」のコード（&lt;iframe …&gt;）か、地図のリンク。
+          </p>
+          {placeLink === null ? (
+            <button disabled={!pin} onClick={loadPlaces} className="w-full rounded-xl bg-indigo-500 disabled:opacity-40 py-3 font-bold">登録済みのリンクを読む</button>
+          ) : (
+            <>
+              <input className={`${box} text-xs`} value={placeLink} onChange={e => setPlaceLink(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/e/…/pubhtml?gid=1142450720&single=true" />
+              <button disabled={!pin || placeBusy} onClick={syncPlacesNow} className="w-full rounded-xl bg-amber-500 disabled:opacity-40 py-3 font-bold">
+                {placeBusy ? '取り込み中…' : '保存して今すぐ取り込む'}
+              </button>
+            </>
+          )}
+          {note(placeMsg)}
         </section>
 
         <h2 className="text-lg font-bold pt-2">🗓 公休表</h2>

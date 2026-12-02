@@ -683,3 +683,17 @@ test('ecar 在庫とグーネット在庫の統合: 車種・価格・色など�
   assert.equal(links.G3, undefined); // 車種が違えば組まない
   assert.equal(ecarUrl({ id: '22806', makerUrl: 'toyota' }), 'https://www.ecar.co.jp/toyota_22806.html');
 });
+
+test('展示場の表: 展示場所・台数と、C 列の Google マップ（埋め込み・URL）から場所', async () => {
+  const { parsePlaces, mapOf } = await import('./dispatch-places');
+  const iframe = '<iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d438.46!2d138.0608725808551!3d34.66315870961198!2m3!1f0" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy"></iframe>';
+  const csv = ['展示場所,台数,', '旧トラ,73,', '不明,63,なし', `店前,27,"${iframe.replace(/"/g, '""')}"`, 'さかい,48,"https://www.google.com/maps/place/x/@34.7,138.1,17z"'].join('\n');
+  const p = parsePlaces(csv)!;
+  assert.equal(p.length, 4);
+  assert.deepEqual(p[0], { name: '旧トラ', count: 73 });
+  assert.deepEqual(p[1], { name: '不明', count: 63 });          // 「なし」は地図なし
+  assert.equal(p[2].lat, 34.66315870961198);
+  assert.equal(p[2].lng, 138.0608725808551);
+  assert.equal(p[3].lat, 34.7);
+  assert.deepEqual(mapOf('https://maps.app.goo.gl/abc'), { url: 'https://maps.app.goo.gl/abc' });
+});
