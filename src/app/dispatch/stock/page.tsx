@@ -154,6 +154,12 @@ function Stock() {
           )}
       </main>
 
+      {cars && cars.length > 0 ? (
+        <p className="px-5 pb-10 -mt-10 text-xs text-slate-400 leading-relaxed">
+          ※掲載内容は当店の在庫情報をもとに表示しています。商談中・ご成約済みとなっている場合や、価格・内容が変更となっている場合がございます。最新の状況はスタッフまでお問い合わせください。
+        </p>
+      ) : null}
+
       {open ? <Detail car={open} onClose={() => setOpen(null)} /> : null}
     </Shell>
   );
@@ -182,9 +188,15 @@ function Detail({ car: c, onClose }: { car: Car; onClose: () => void }) {
             </a>
           ) : null}
           {mapUrl ? (
-            <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="block w-full rounded-2xl py-3.5 text-center font-bold border-2" style={{ borderColor: ORANGE, color: ORANGE }}>
-              📍 展示場所を地図で見る
-            </a>
+            <>
+              <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="block w-full rounded-2xl py-3.5 text-center font-bold border-2" style={{ borderColor: ORANGE, color: ORANGE }}>
+                📍 展示場所を地図で見る
+              </a>
+              {/* 位置の誤差・展示場所の移動についての注意（2026-12-02 ユーザー指定。誤認を招かないよう「目安」であることを明示） */}
+              <p className="text-xs text-slate-500 leading-relaxed px-1">
+                ※地図上の位置はおおよその目安です。実際の展示位置と多少異なる場合や、展示場所を移動している場合がございます。お車が見つからないときは、お気軽にスタッフまでお声がけください。
+              </p>
+            </>
           ) : (
             <p className="rounded-2xl bg-slate-50 py-3 text-center text-sm text-slate-500">展示場所はスタッフにお尋ねください</p>
           )}
