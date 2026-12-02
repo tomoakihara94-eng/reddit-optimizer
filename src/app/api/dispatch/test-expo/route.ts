@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
     body: JSON.stringify([{
-      to: token, sound: 'raiten.wav', title: '🔔 テスト通知', body: `${staff.name}さんへのテストです（応答は不要です）`,
+      to: token, sound: 'raiten.wav', channelId: 'dispatch_visit', priority: 'high', title: '🔔 テスト通知', body: `${staff.name}さんへのテストです（応答は不要です）`,
       ttl: 120, interruptionLevel: 'time-sensitive', data: { staffId, test: true },
     }]),
   });

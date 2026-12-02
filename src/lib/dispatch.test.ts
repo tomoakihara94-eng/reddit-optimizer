@@ -643,7 +643,7 @@ test('受付で選ばれた担当の「いけない」: 全員に回して計算
 
   assert.ok(canDecline(ev as any, 'asakura'));
   assert.ok(!canDecline(ev as any, 'ito'));                                                        // 本人だけ
-  assert.ok(!canDecline({ ...ev, reservation: { ...ev.reservation, kind: 'delivery' } } as any, 'asakura')); // 本日納車は対象外
+  assert.ok(!canDecline({ ...ev, reservation: { ...(ev as any).reservation, kind: 'delivery' } } as any, 'asakura')); // 本日納車は対象外
 
   const open = await declineReservation(redis, ev as any, { id: 'asakura', name: '浅倉', rank: 'B' }, after(5));
   assert.equal(open.status, 'active');

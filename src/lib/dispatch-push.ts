@@ -13,6 +13,8 @@ export const VISIT_CATEGORY_ID = 'dispatch_visit';
 
 // 来店通知の音（アプリ 1.1.13 以降に同梱。入っていない旧バージョンは iOS 標準音になる）
 const VISIT_SOUND = 'raiten.wav';
+// Android（2026-12-02〜）: アプリが作る通知チャンネル（来店の音・最優先）。iPhone では無視される
+export const ANDROID_CHANNEL_ID = 'dispatch_visit';
 
 // Expo push をスタッフごとに送る。data.staffId を付けて、通知ボタンの応答が誰のものか分かるようにする
 // exclude: 送らない人 → 理由。送った・送らなかった・Expo の返事は dispatch:push_log に残す
@@ -44,6 +46,7 @@ export async function sendVisitPush(
     const messages = targets.map(({ staffId, token }) => ({
       to: token, sound: VISIT_SOUND, title, body, ttl: PUSH_TTL_SECONDS,
       categoryId: VISIT_CATEGORY_ID,
+      channelId: ANDROID_CHANNEL_ID, priority: 'high',
       interruptionLevel: 'time-sensitive', // 集中モード中でも届く（アプリ側に権限が必要）
       data: { staffId },
     }));
