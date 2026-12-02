@@ -657,3 +657,29 @@ test('受付で選ばれた担当の「いけない」: 全員に回して計算
   assert.equal(redis.store['dispatch:mutes'].asakura, after(5) + 10 * 60_000);
   assert.ok(!redis.store[`dispatch:finalize:${ev.id}`]);
 });
+
+test('ecar 在庫とグーネット在庫の統合: 車種・価格・色などで1対1に組む', async () => {
+  const { parseStockSale, matchEcar, ecarUrl } = await import('./dispatch-ecar');
+  const csv = [
+    '車両ID,在庫状態,掲載状態,メーカー名,メーカーURL,モデル名,モデルURL,グレード,タイプID,年式,走行距離,旧走行距離,車体色,車検,車検付加,排気量,燃費,ドア数,修復歴,その他,本体価格（万円）,支払総額（万円）',
+    '100,在庫,公開,ニッサン,nissan,フェアレディZ,z,バージョンST 6MT,10,2025,347,中古車,黒,なし,,3000,9.5,2,無し,,585,594.8',
+    '101,在庫,公開,ホンダ,honda,フリード,freed,エアー,10,2026,105,中古車,フィヨルドミスト,なし,,1500,20,5,無し,,248.2,259',
+    '102,在庫,公開,ホンダ,honda,フリード,freed,エアー,10,2026,100,中古車,ソニックグレー,なし,,1500,20,5,無し,,248.2,259.4',
+    '103,売約,公開,ホンダ,honda,N-BOX,nbox,G,10,2026,5,中古車,白,なし,,660,20,5,無し,,150,160',
+  ].join('\n');
+  const ecar = parseStockSale(csv)!;
+  assert.equal(ecar.length, 3); // 売約は外す
+  const car = (stockId: string, model: string, grade: string, color: string, price: string, total: string, mileage: string) =>
+    ({ stockId, model, grade, color, price, total, mileage, year: '2026年' } as any);
+  const goo = [
+    { ...car('G1', 'フェアレディＺ', 'バージョンＳＴ', '黒', '585万円', '594.8万円', '351K'), year: '2025年' },
+    car('G2', 'フリード', 'エアー', 'ソニックグレー', '248.2万円', '258.9万円', '103K'),
+    car('G3', 'ジムニー', 'XC', '白', '200万円', '210万円', '5K'),
+  ];
+  const links = matchEcar(ecar, goo);
+  assert.equal(links.G1.id, '100');
+  assert.equal(links.G1.url, 'https://www.ecar.co.jp/nissan_100.html');
+  assert.equal(links.G2.id, '102'); // 同じ車種・価格でも色で見分ける
+  assert.equal(links.G3, undefined); // 車種が違えば組まない
+  assert.equal(ecarUrl({ id: '22806', makerUrl: 'toyota' }), 'https://www.ecar.co.jp/toyota_22806.html');
+});

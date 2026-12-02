@@ -152,6 +152,15 @@
 - 見られる人: `GET /inventory?no=07-12` は営業のスマホ（`X-Device-Token`、通知の登録がある端末）か管理者だけ（車台番号を含むため公開しない）
 - `/dispatch/*` のページはログイン不要（`src/proxy.ts`）なので、`/dispatch/inventory` は暗証番号で守る。暗証番号はページに保存しない
 
+## ecar との統合（`src/lib/dispatch-ecar.ts`、2026-12-02〜）
+
+- 目的: 車両検索の車に「ecarで見る」（自社サイト `https://www.ecar.co.jp/{メーカーURL}_{車両ID}.html`、2026-12-02 確認）を付ける（ユーザー指定）
+- 取り込み: `/dispatch/inventory` で ecar の在庫 CSV（`stock_sale_YYYYMMDD_hhmmss.csv`、Shift_JIS）→「取り込んで統合する」（`POST /ecar`、本文 CSV）。売約・非公開は外す。`dispatch:ecar_stock`
+- 統合: 共通の ID がないので点数で組む（`scorePair`、最大21点）。車種（完全一致6・含む4・OEM はグレード欄の車名5・共通部分4文字以上3。合わなければ組まない）、本体価格4、支払総額3、年式2、走行距離2、色3（兄弟車を見分ける決め手なので重め）、グレード1。9点以上の組を点数の高い順に1対1で決める（`matchEcar`）。一致度: 15点以上=高、12以上=中、それ未満または同じ仕様の兄弟車（0.5点差以内の別候補あり）=要確認
+- 保存: `dispatch:ecar_match`（グーネットの在庫ID → { id, url, score, level }）、`dispatch:ecar_meta`。グーネット在庫を取り込み直したときも自動で統合し直す。「統合し直す」は `POST /ecar?match=1`
+- 検索: `GET /inventory?no=` の車に `ecarUrl`・`ecarLevel` を付ける
+- 精度の確認（2026-12-02）: ユーザーの「個車データ統合_20261130.xlsx」（11/30 の在庫）と、12/02 の在庫で組んだ結果を比べて 1045件一致・81件違い。違いはほぼ色・価格まで同じ兄弟車（どちらも決めきれない）で、それらは「要確認」になる
+
 ## 投票率（`src/lib/dispatch-stats.ts`、2026-11-04〜）
 
 - 投票率 = 応答した回数 ÷ 通知が届いた回数（営業ごと・日ごと）。`GET /stats?days=1|7|30`（管理者）が投票率 `rate` と当選率 `winRate` を返す
@@ -196,6 +205,7 @@
 | `dispatch:offdays_sources` | 公休表の公開 CSV の URL | 保持 |
 | `dispatch:inventory` | 在庫（管理用番号の「07-12」→ 車の配列） | 次の取り込みまで |
 | `dispatch:inventory_meta` | 在庫の最後の取り込み | 次の取り込みまで |
+| `dispatch:ecar_stock` / `dispatch:ecar_match` / `dispatch:ecar_meta` | ecar の在庫・グーネット在庫との組み合わせ・最後の取り込み | 次の取り込みまで |
 | `dispatch:stats:YYYY-MM-DD` | 投票率の集計（`<id>:n` / `<id>:r` / `<id>:r:<応答>`） | 180日 |
 | `dispatch:notified:<eventId>` | その回で数えた人 | 1日 |
 

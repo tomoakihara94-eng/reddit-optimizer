@@ -1,12 +1,14 @@
 'use client';
 // 在庫・公休の取り込み（パソコンのブラウザ用。2026-11-26〜）
 //   在庫: グーネットの「在庫検索一覧」でダウンロードした CSV を選んで送る
+//   ecar: ecar の在庫 CSV（stock_sale_*.csv）を取り込んで、グーネット在庫と統合（車ごとに「ecarで見る」が付く。2026-12-02〜）
 //   公休: 公休シートの「ウェブに公開」CSV リンクを登録して今すぐ取り込む（毎朝も自動）／シートをダウンロードした CSV を直接送る
 //   どちらも管理者の暗証番号が必要（このページ自体はログインなしで開ける）。暗証番号は画面を閉じれば消える（保存しない）
 import { useState } from 'react';
 
 type Meta = { at: number; count: number; numbers: number; exportedAt?: string };
-type Car = { memo: string; maker: string; model: string; grade: string; year: string; mileage: string; color: string; total: string; gooUrl?: string };
+type Car = { memo: string; maker: string; model: string; grade: string; year: string; mileage: string; color: string; total: string; gooUrl?: string; ecarUrl?: string; ecarLevel?: string };
+type EcarMeta = { stockAt?: number; stockCount?: number; matchAt?: number; matched?: number; ecarOnly?: number; gooOnly?: number; levels?: Record<string, number> };
 type SyncResult = { url?: string; month?: string; staffCount?: number; unmatched?: string[]; error?: string };
 type Msg = { ok: boolean; text: string } | null;
 
@@ -29,6 +31,31 @@ export default function InventoryUploadPage() {
   const [offResults, setOffResults] = useState<string[]>([]);
   const [offFile, setOffFile] = useState<File | null>(null);
   const [offMsg, setOffMsg] = useState<Msg>(null);
+
+  // ecar
+  const [ecarFile, setEcarFile] = useState<File | null>(null);
+  const [ecarBusy, setEcarBusy] = useState(false);
+  const [ecarMsg, setEcarMsg] = useState<Msg>(null);
+  const ecarText = (m: EcarMeta) =>
+    `ecar ${m.stockCount ?? '?'}台を取り込み、${m.matched ?? 0}台をグーネット在庫と統合しました（一致度 高 ${m.levels?.['高'] ?? 0}・中 ${m.levels?.['中'] ?? 0}・要確認 ${m.levels?.['要確認'] ?? 0}）／ecar だけ ${m.ecarOnly ?? 0}台・グーネットだけ ${m.gooOnly ?? 0}台`;
+  const ecarPost = async (withFile: boolean) => {
+    if (!pin || (withFile && !ecarFile)) return;
+    setEcarBusy(true); setEcarMsg(null);
+    try {
+      const res = await fetch(`/api/dispatch/ecar${withFile ? '' : '?match=1'}`, {
+        method: 'POST', headers: { 'X-Admin-Pin': pin, ...(withFile ? { 'Content-Type': 'text/csv' } : {}) },
+        ...(withFile ? { body: await ecarFile!.arrayBuffer() } : {}),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401) setEcarMsg({ ok: false, text: '暗証番号が違います' });
+      else if (!res.ok) setEcarMsg({ ok: false, text: d.error ?? `できませんでした（${res.status}）` });
+      else setEcarMsg({ ok: true, text: ecarText(d.meta as EcarMeta) });
+    } catch {
+      setEcarMsg({ ok: false, text: '通信できませんでした' });
+    } finally {
+      setEcarBusy(false);
+    }
+  };
 
   const upload = async () => {
     if (!file || !pin) return;
@@ -113,7 +140,7 @@ export default function InventoryUploadPage() {
       <div className="w-full max-w-lg space-y-6 text-white">
         <div>
           <p className="text-indigo-400/60 text-xs tracking-[0.3em] uppercase mb-1">Import</p>
-          <h1 className="text-2xl font-bold">在庫・公休の取り込み</h1>
+          <h1 className="text-2xl font-bold">在庫・ecar・公休の取り込み</h1>
           <p className="text-white/60 text-sm mt-2">差配システムの管理者用です。最初に管理者の暗証番号を入れてください。</p>
         </div>
 
@@ -146,11 +173,29 @@ export default function InventoryUploadPage() {
                   <p className="font-bold">{c.maker} {c.model} {c.grade}</p>
                   <p className="text-white/60">{c.year}・{c.mileage}・{c.color}・支払総額 {c.total}</p>
                   <p className="text-amber-200/80">{c.memo}</p>
-                  {c.gooUrl ? <a href={c.gooUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-300 underline">グーネットで見る</a> : null}
+                  <div className="flex gap-4">
+                    {c.gooUrl ? <a href={c.gooUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-300 underline">グーネットで見る</a> : null}
+                    {c.ecarUrl ? <a href={c.ecarUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-300 underline">ecarで見る{c.ecarLevel === '要確認' ? '（要確認）' : ''}</a> : null}
+                  </div>
                 </li>
               ))}
             </ul>
           )) : null}
+        </section>
+
+        <h2 className="text-lg font-bold pt-2">🔗 ecar の在庫（統合）</h2>
+        <section className={card}>
+          <p className="text-white/60 text-sm leading-relaxed">
+            ecar の在庫 CSV（stock_sale_YYYYMMDD_hhmmss.csv）を選んで「取り込んで統合する」を押すと、グーネット在庫の車と1台ずつ組み合わせ、アプリの車両検索に「ecarで見る」が付きます。共通の番号がないので、車種・価格・支払総額・年式・走行距離・色・グレードで組み合わせます（同じ仕様の車が複数あるときは「要確認」）。グーネット在庫を取り込み直したときは自動で統合し直します。
+          </p>
+          <input className={fileBox} type="file" accept=".csv,text/csv" onChange={e => setEcarFile(e.target.files?.[0] ?? null)} />
+          <button disabled={!ecarFile || !pin || ecarBusy} onClick={() => ecarPost(true)} className="w-full rounded-xl bg-amber-500 disabled:opacity-40 py-3 font-bold">
+            {ecarBusy ? '統合中…' : '取り込んで統合する'}
+          </button>
+          <button disabled={!pin || ecarBusy} onClick={() => ecarPost(false)} className="w-full rounded-xl bg-white/10 border border-white/20 disabled:opacity-40 py-2 text-sm">
+            統合し直す（取り込み済みの ecar 在庫で）
+          </button>
+          {note(ecarMsg)}
         </section>
 
         <h2 className="text-lg font-bold pt-2">🗓 公休表</h2>

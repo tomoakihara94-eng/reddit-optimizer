@@ -3,11 +3,14 @@ import { getRedis } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { INVENTORY_META_KEY, decodeCsv, findCars, normalizeNo, parseInventory, saveInventory } from '@/lib/dispatch-inventory';
+import { ECAR_STOCK_KEY, ecarLinksFor, runEcarMatch } from '@/lib/dispatch-ecar';
 
 // 在庫検索（2026-11-26〜）
 //   GET ?no=07-12 … その管理用番号の車（同じ番号が複数あれば全部）と最後の取り込み。営業のスマホ（X-Device-Token）か管理者だけ
 //       ?no なしは最後の取り込みだけ
 //   POST（管理者）本文は在庫検索一覧の CSV そのまま（Shift_JIS のままでよい）。全部入れ替え
+export const maxDuration = 60;
+
 export async function GET(req: NextRequest) {
   const redis = getRedis();
   if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
@@ -17,7 +20,11 @@ export async function GET(req: NextRequest) {
   const meta = await redis.get(INVENTORY_META_KEY);
   if (!no) return NextResponse.json({ meta }, { headers: { 'Cache-Control': 'no-store' } });
   if (!/^[0-9A-Z]+-[0-9A-Z]+$/.test(no)) return NextResponse.json({ error: 'invalid no' }, { status: 400 });
-  return NextResponse.json({ no, cars: await findCars(redis, no), meta }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const cars = await findCars(redis, no);
+  // ecar の車のページ（統合で組めた車だけ。2026-12-02〜）
+  const links = await ecarLinksFor(redis, cars.map(c => c.stockId)).catch(() => ({} as Awaited<ReturnType<typeof ecarLinksFor>>));
+  const withEcar = cars.map(c => (links[c.stockId] ? { ...c, ecarUrl: links[c.stockId].url, ecarLevel: links[c.stockId].level } : c));
+  return NextResponse.json({ no, cars: withEcar, meta }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(req: NextRequest) {
@@ -28,6 +35,9 @@ export async function POST(req: NextRequest) {
   if (!parsed || parsed.cars.length === 0) {
     return NextResponse.json({ error: '在庫検索一覧の CSV ではないようです（「管理用番号」「車種」の列が見つからないか、車が0台）' }, { status: 400 });
   }
-  const meta = await saveInventory(getRedis(), parsed.cars, parsed.exportedAt);
-  return NextResponse.json({ success: true, meta });
+  const redis = getRedis();
+  const meta = await saveInventory(redis, parsed.cars, parsed.exportedAt);
+  // ecar の在庫が取り込んであれば、新しいグーネット在庫で統合し直す（新しく入った車も ecar と組めるように）
+  const ecar = (await redis.exists(ECAR_STOCK_KEY)) ? await runEcarMatch(redis).catch(() => null) : null;
+  return NextResponse.json({ success: true, meta, ...(ecar ? { ecar } : {}) });
 }
