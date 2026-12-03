@@ -727,3 +727,11 @@ test('お客様向け在庫検索: QR のリンクは3時間、車種名のゆ�
   assert.equal(kanaNorm('すてっぷ わごん'), kanaNorm('ステップワゴン'));
   assert.ok(kanaNorm('ステップワゴン　スパーダ').includes(kanaNorm('ｽﾃｯﾌﾟ')));
 });
+
+test('展示場の地図: 緯度経度そのもの・ピンの位置（!3d!4d）を優先して読む', async () => {
+  const { mapOf } = await import('./dispatch-places');
+  assert.deepEqual(mapOf('34.663679, 138.059840'), { lat: 34.663679, lng: 138.05984 });
+  assert.deepEqual(mapOf('（34.663679，138.059840）'.normalize('NFKC')), { lat: 34.663679, lng: 138.05984 });
+  // 場所の URL: 「@」は地図の真ん中、「!3d!4d」がピン → ピンを使う
+  assert.deepEqual(mapOf('https://www.google.com/maps/place/x/@34.6600,138.0500,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d34.663679!4d138.05984'), { lat: 34.663679, lng: 138.05984 });
+});

@@ -19,9 +19,18 @@ export type Place = { name: string; count: number | null; aliases?: string[]; la
 export type PlacesData = { at: number; places: Place[]; unknown?: { name: string; count: number }[]; countedAt?: number; noPlace?: number };
 
 // C 列から地図の場所を取り出す
+//   正確さの順（2026-12-03 ピンがずれる件）:
+//     ① 緯度経度そのもの「34.663679, 138.059840」（Google マップでピンを右クリック → 一番上の数字を押すとコピーされる）← いちばん正確
+//     ② 場所の URL の「!3d緯度!4d経度」（ピンの位置）
+//     ③ 埋め込みコードの「!2d経度!3d緯度」・URL の「@緯度,経度」（地図の真ん中。ピンとずれることがある）
+//     短縮リンク（maps.app.goo.gl）は取り込むときに開いて元の URL に直す（resolveMapCell）
 export function mapOf(cell: string): Pick<Place, 'lat' | 'lng' | 'url'> {
   const c = (cell ?? '').trim();
   if (!c) return {};
+  const plain = /^\(?\s*(-?\d{1,2}\.\d+)\s*[,、，\s]\s*(-?\d{1,3}\.\d+)\s*\)?$/.exec(c.normalize('NFKC'));
+  if (plain) return { lat: Number(plain[1]), lng: Number(plain[2]) };
+  const pin = /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/.exec(c);
+  if (pin) return { lat: Number(pin[1]), lng: Number(pin[2]) };
   const src = /src=["']([^"']+)["']/i.exec(c)?.[1] ?? (/^https?:\/\//.test(c) ? c : '');
   if (!src) return {};
   const lng = /!2d(-?\d+(?:\.\d+)?)/.exec(src)?.[1], lat = /!3d(-?\d+(?:\.\d+)?)/.exec(src)?.[1];
@@ -29,6 +38,21 @@ export function mapOf(cell: string): Pick<Place, 'lat' | 'lng' | 'url'> {
   const at = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(src); // https://www.google.com/maps/place/…/@34.66,138.06,17z
   if (at) return { lat: Number(at[1]), lng: Number(at[2]) };
   return /^https?:\/\//.test(src) && !/\/maps\/embed/.test(src) ? { url: src } : {};
+}
+
+// 短縮リンク（https://maps.app.goo.gl/… ・ https://goo.gl/maps/…）を開いて、行き先の URL に直す（ピンの位置が入っている）
+export async function resolveMapCell(cell: string): Promise<string> {
+  const c = (cell ?? '').trim();
+  if (!/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(c)) return cell;
+  let url = c;
+  for (let i = 0; i < 5; i++) {
+    const res = await fetch(url, { redirect: 'manual' }).catch(() => null);
+    const next = res?.headers.get('location');
+    if (!next) break;
+    url = new URL(next, url).toString();
+    if (/google\.[a-z.]+\/maps/.test(url)) break;
+  }
+  return url;
 }
 
 export function parsePlaces(csv: string): Place[] | null {
@@ -49,8 +73,14 @@ export async function syncPlaces(redis: Redis): Promise<{ at: number; count?: nu
     const res = await fetch(url, { redirect: 'follow' });
     const text = await res.text();
     if (!res.ok || text.trimStart().startsWith('<')) return { at: Date.now(), error: `読み込めません（${res.status}）。「ウェブに公開」の CSV のリンクか確かめてください` };
-    const places = parsePlaces(text);
-    if (!places) return { at: Date.now(), error: '表の形が違います（A1 が「展示場所」の表か確かめてください）' };
+    const parsed = parsePlaces(text);
+    if (!parsed) return { at: Date.now(), error: '表の形が違います（A1 が「展示場所」の表か確かめてください）' };
+    // 短縮リンクの行は開いて位置を取り直す
+    const places = await Promise.all(parsed.map(async p => {
+      if (!p.url || !/goo\.gl/.test(p.url)) return p;
+      const m = mapOf(await resolveMapCell(p.url));
+      return m.lat !== undefined ? { ...p, url: undefined, ...m } : p;
+    }));
     const out: PlacesData = { at: Date.now(), places };
     await redis.set(PLACES_KEY, JSON.stringify(out));
     const counted = await recountPlaces(redis);
