@@ -765,3 +765,34 @@ test('営業成績: 名前の突き合わせ（受付用の名前・名字・下
   assert.deepEqual(r.people[0].months.map(m => m.retail), [49, 10]);
   assert.equal(r.people[1].forecast, Math.round(1 / 10 * 31)); // 公休表がない人は暦日
 });
+
+test('LINE当番: 矢印から時計回り、今日休みの人は飛ばす、戻すで元の位置', async () => {
+  const { currentOf, upcomingOf, advance, undo, getRota, rotaState } = await import('./dispatch-line');
+  const r = { order: ['hara', 'yamato', 'kondo', 'omatsu'], index: 0, pressers: [] };
+  assert.equal(currentOf(r, new Set())!.staffId, 'hara');
+  assert.equal(currentOf(r, new Set(['hara']))!.staffId, 'yamato');           // 休みは飛ばす
+  assert.deepEqual(upcomingOf(r, new Set(['kondo'])), ['yamato', 'omatsu']);
+  assert.equal(currentOf({ ...r, index: 3 }, new Set(['omatsu']))!.staffId, 'hara'); // 一周して先頭へ
+  assert.equal(currentOf(r, new Set(r.order)), null);
+
+  const store: Record<string, any> = {};
+  const redis: any = {
+    get: async (k: string) => store[k] ?? null,
+    set: async (k: string, v: string) => { store[k] = v; },
+    hgetall: async (k: string) => store[k] ?? null,
+    lpush: async (k: string, v: string) => { (store[k] ??= []).unshift(v); },
+    lpop: async (k: string) => (store[k] ?? []).shift() ?? null,
+    lrange: async (k: string) => store[k] ?? [],
+    expire: async () => 1,
+  };
+  store['dispatch:line_rota'] = JSON.stringify(r);
+  const now = Date.UTC(2026, 11, 6, 3); // JST 12/6
+  store['dispatch:offdays:2026-12'] = JSON.stringify({ yamato: [6] }); // 大和は今日休み
+  assert.equal(await advance(redis, 'assign', '差配者', now), 'hara');
+  assert.equal((await rotaState(redis, now)).current, 'kondo');            // 大和は飛ばして近藤
+  assert.equal(await advance(redis, 'assign', '差配者', now), 'kondo');
+  assert.equal((await getRota(redis)).index, 3);
+  await undo(redis, now);
+  assert.equal((await rotaState(redis, now)).current, 'kondo');            // 戻すと近藤に
+  assert.equal((await rotaState(redis, now)).log.length, 1);
+});
