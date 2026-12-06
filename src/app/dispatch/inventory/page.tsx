@@ -89,7 +89,7 @@ export default function InventoryUploadPage() {
   const [perf, setPerf] = useState<string>('');
   const checkPerf = async () => {
     if (!pin) return;
-    const res = await fetch('/api/dispatch/performance', { headers: { 'X-Admin-Pin': pin } });
+    const res = await fetch('/api/dispatch/performance?refresh=1', { headers: { 'X-Admin-Pin': pin } });
     const d = await res.json().catch(() => ({}));
     setPerf(res.ok ? `件数 ${d.rows.length}\n` + JSON.stringify(d.rows.slice(0, 3), null, 2) : `⚠️ ${d.error ?? res.status}`);
   };
@@ -255,7 +255,7 @@ export default function InventoryUploadPage() {
 
         <h2 className="text-lg font-bold pt-2">🏆 営業成績（販売管理との連動の確認）</h2>
         <section className={card}>
-          <p className="text-white/60 text-sm leading-relaxed">販売管理（car-auction-db）から読めるか確かめます。最初の3件の中身を出します。</p>
+          <p className="text-white/60 text-sm leading-relaxed">販売管理（car-auction-db）から読めるか確かめます（今すぐ取り込み直して、最初の3件の中身を出します）。ふだんは1日1回（朝）自動で取り込みます。</p>
           <button disabled={!pin} onClick={checkPerf} className="w-full rounded-xl bg-indigo-500 disabled:opacity-40 py-3 font-bold">読み込んでみる</button>
           {perf ? <pre className="whitespace-pre-wrap break-all rounded-xl bg-black/40 p-3 text-xs text-white/80">{perf}</pre> : null}
         </section>

@@ -6,6 +6,7 @@ import { getLeader } from '@/lib/dispatch-leader';
 import { hasPhoto, cleanupPhotos } from '@/lib/dispatch-photo';
 import { offStaffOn, syncOffdaysDaily } from '@/lib/dispatch-offdays';
 import { syncPlacesDaily } from '@/lib/dispatch-places';
+import { syncPerformanceDaily } from '@/lib/dispatch-performance';
 import { after } from 'next/server';
 import { WINDOW_MS, isQuietHours } from '@/lib/dispatch-config';
 import { getFastRules, closeSec } from '@/lib/dispatch-fast';
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
   after(() => cleanupPhotos(redis).catch(() => 0));
   after(() => syncOffdaysDaily(redis).catch(() => {})); // 公休表を1日1回取り込む
   after(() => syncPlacesDaily(redis).catch(() => {})); // 展示場の表も1日1回
+  after(() => syncPerformanceDaily(redis).catch(() => {})); // 営業成績（販売管理）も1日1回
   const event = await redis.get<DispatchEvent>(EVENT_KEY);
   const mutes = await getActiveMutes(redis);
   const muteReasons = await getActiveMuteReasons(redis).catch(() => ({}));
