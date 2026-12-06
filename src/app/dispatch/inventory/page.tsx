@@ -85,6 +85,15 @@ export default function InventoryUploadPage() {
     }
   };
 
+  // 営業成績（販売管理 API）の中身を確かめる（2026-12-06〜。アプリの画面を作る前に、どんな項目が来るかを見るため）
+  const [perf, setPerf] = useState<string>('');
+  const checkPerf = async () => {
+    if (!pin) return;
+    const res = await fetch('/api/dispatch/performance', { headers: { 'X-Admin-Pin': pin } });
+    const d = await res.json().catch(() => ({}));
+    setPerf(res.ok ? `件数 ${d.rows.length}\n` + JSON.stringify(d.rows.slice(0, 3), null, 2) : `⚠️ ${d.error ?? res.status}`);
+  };
+
   const upload = async () => {
     if (!file || !pin) return;
     setBusy(true); setMsg(null);
@@ -242,6 +251,13 @@ export default function InventoryUploadPage() {
             </>
           )}
           {note(placeMsg)}
+        </section>
+
+        <h2 className="text-lg font-bold pt-2">🏆 営業成績（販売管理との連動の確認）</h2>
+        <section className={card}>
+          <p className="text-white/60 text-sm leading-relaxed">販売管理（car-auction-db）から読めるか確かめます。最初の3件の中身を出します。</p>
+          <button disabled={!pin} onClick={checkPerf} className="w-full rounded-xl bg-indigo-500 disabled:opacity-40 py-3 font-bold">読み込んでみる</button>
+          {perf ? <pre className="whitespace-pre-wrap break-all rounded-xl bg-black/40 p-3 text-xs text-white/80">{perf}</pre> : null}
         </section>
 
         <h2 className="text-lg font-bold pt-2">🗓 公休表</h2>
