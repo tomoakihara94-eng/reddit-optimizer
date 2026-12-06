@@ -2,10 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getRedis } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
-import { getPerformance, syncPerformance } from '@/lib/dispatch-performance';
+import { buildPerformance, getPerformance, syncPerformance, type Row } from '@/lib/dispatch-performance';
+import { getStaff } from '@/lib/dispatch-redis';
+import { getMonthOffdays } from '@/lib/dispatch-offdays';
+import { KIOSK_NAMES } from '@/lib/dispatch-config';
+import { jstDate } from '@/lib/dispatch-result';
 
 // 営業成績（2026-12-06〜）。1日1回取り込んだもの（src/lib/dispatch-performance.ts）を返す。営業のスマホ（X-Device-Token）か管理者だけ
 //   まだ一度も取り込んでいなければ、その場で1回取り込む。管理者は ?refresh=1 で今すぐ取り込み直せる
+//   返すもの: rows（そのまま）と、アプリ用に1人ずつまとめたもの（people。着地予想つき）
 export async function GET(req: NextRequest) {
   const redis = getRedis();
   const admin = isAdmin(req);
@@ -18,5 +23,8 @@ export async function GET(req: NextRequest) {
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: 502 });
     data = await getPerformance(redis);
   }
-  return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
+  const staff = (await getStaff(redis)).map(s => ({ id: s.id, name: s.name, ...(KIOSK_NAMES[s.id] ? { kioskName: KIOSK_NAMES[s.id] } : {}) }));
+  const offdays = await getMonthOffdays(redis, jstDate(Date.now()).slice(0, 7)).catch(() => ({}));
+  const view = buildPerformance((data?.rows ?? []) as Row[], staff, offdays);
+  return NextResponse.json({ ...data, ...view }, { headers: { 'Cache-Control': 'no-store' } });
 }

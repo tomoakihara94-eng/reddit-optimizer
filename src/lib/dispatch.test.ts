@@ -735,3 +735,33 @@ test('展示場の地図: 緯度経度そのもの・ピンの位置（!3d!4d）
   // 場所の URL: 「@」は地図の真ん中、「!3d!4d」がピン → ピンを使う
   assert.deepEqual(mapOf('https://www.google.com/maps/place/x/@34.6600,138.0500,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d34.663679!4d138.05984'), { lat: 34.663679, lng: 138.05984 });
 });
+
+test('営業成績: 名前の突き合わせ（受付用の名前・名字・下の名前）と着地予想（公休を除いた出勤日）', async () => {
+  const { matchStaff, buildPerformance } = await import('./dispatch-performance');
+  const staff = [
+    { id: 'asakura', name: '浅倉' }, { id: 'motonari', name: '基成', kioskName: '馬塚 基成' }, { id: 'kyotoku', name: '教徳', kioskName: '馬塚 教徳' },
+    { id: 'hara', name: '原' }, { id: 'haraki', name: '原木' }, { id: 'takahiro', name: '孝宏', kioskName: '鈴木 孝宏' },
+  ];
+  assert.equal(matchStaff({ staff: '浅倉康介', name: '浅倉 康介' }, staff), 'asakura');
+  assert.equal(matchStaff({ staff: '馬塚基成', name: '馬塚 基成' }, staff), 'motonari');
+  assert.equal(matchStaff({ staff: '原木浩行', name: '原木 浩行' }, staff), 'haraki'); // 「原」と取り違えない
+  assert.equal(matchStaff({ staff: '鈴木孝宏', name: '鈴木 孝宏' }, staff), 'takahiro');
+  assert.equal(matchStaff({ staff: '山田太郎', name: '山田 太郎' }, staff), undefined);
+
+  const now = Date.UTC(2026, 11, 10, 3); // JST 2026-12-10
+  const rows = [
+    { month: '2026-11', staff: '浅倉康介', name: '浅倉 康介', retail: 49, wholesale: 0, total: 49 },
+    { month: '2026-12', staff: '浅倉康介', name: '浅倉 康介', retail: 10, wholesale: 0, total: 10 },
+    { month: '2026-12', staff: '内山浩爾', name: '内山', retail: 1, wholesale: 11, total: 12 },
+  ];
+  // 浅倉: 12月の公休 2・5・20・25（10日までに2日休み → 出勤8日、月の出勤 31-4=27日）→ 10/8×27 = 33.75 → 34
+  const r = buildPerformance(rows, staff, { asakura: [2, 5, 20, 25] }, now);
+  assert.equal(r.month, '2026-12');
+  assert.deepEqual(r.months, ['2026-11', '2026-12']);
+  assert.equal(r.people[0].name, '浅倉 康介');
+  assert.equal(r.people[0].staffId, 'asakura');
+  assert.equal(r.people[0].current, 10);
+  assert.equal(r.people[0].forecast, 34);
+  assert.deepEqual(r.people[0].months.map(m => m.retail), [49, 10]);
+  assert.equal(r.people[1].forecast, Math.round(1 / 10 * 31)); // 公休表がない人は暦日
+});

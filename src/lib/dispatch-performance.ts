@@ -37,3 +37,49 @@ export async function getPerformance(redis: Redis): Promise<{ at: number; from: 
   if (!raw) return null;
   return (typeof raw === 'string' ? JSON.parse(raw) : raw) as { at: number; from: string; rows: unknown[] };
 }
+
+// ─── アプリに出す形（2026-12-06〜） ───
+//   1人1枚: 名前・アプリの営業ID（名前で突き合わせ）・月ごとの小売／卸・今月の着地予想。小売（retail）が主（販売管理の画面と同じ）
+//   着地予想 = 今月ここまでの小売 ÷ 今月ここまでの出勤日数 × 今月の出勤日数（公休表がある人は公休を除く。ない人は暦日）
+export type Row = { month: string; staff: string; name: string; retail: number; wholesale: number; total: number };
+export type PersonPerf = {
+  name: string; staffId?: string;
+  months: { month: string; retail: number; wholesale: number }[]; // 古い順
+  current: number; forecast: number;
+};
+
+const nospace = (s: string) => (s ?? '').replace(/[\s　]/g, '');
+
+// 販売管理の名前 → アプリの営業ID。受付用の名前（「馬塚 基成」）→ 名字（「浅倉」）→ 下の名前（「基成」「孝宏」）の順
+export function matchStaff(row: Pick<Row, 'name' | 'staff'>, staff: { id: string; name: string; kioskName?: string }[]): string | undefined {
+  const full = nospace(row.staff || row.name);
+  const [sur, given] = (row.name ?? '').trim().split(/[\s　]+/);
+  return staff.find(s => s.kioskName && nospace(s.kioskName) === full)?.id
+    ?? staff.find(s => s.name === sur && !staff.some(o => o !== s && o.name === sur))?.id
+    ?? (given ? staff.find(s => s.name === given)?.id : undefined);
+}
+
+export function buildPerformance(
+  rows: Row[], staff: { id: string; name: string; kioskName?: string }[], offdays: Record<string, number[]>, now = Date.now(),
+): { month: string; people: PersonPerf[]; months: string[] } {
+  const today = jstDate(now); // YYYY-MM-DD
+  const month = today.slice(0, 7);
+  const day = Number(today.slice(8, 10));
+  const daysInMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const months = [...new Set(rows.map(r => r.month))].sort();
+  const byPerson = new Map<string, Row[]>();
+  for (const r of rows) { const k = nospace(r.staff || r.name); byPerson.set(k, [...(byPerson.get(k) ?? []), r]); }
+  const people: PersonPerf[] = [...byPerson.values()].map(rs => {
+    const name = rs.find(r => r.name)?.name ?? rs[0].staff;
+    const staffId = matchStaff(rs[0], staff);
+    const ms = months.map(m => { const r = rs.find(x => x.month === m); return { month: m, retail: r?.retail ?? 0, wholesale: r?.wholesale ?? 0 }; });
+    const current = ms.find(m => m.month === month)?.retail ?? 0;
+    const off = staffId ? new Set(offdays[staffId] ?? []) : new Set<number>();
+    const workAll = Math.max(1, daysInMonth - off.size);
+    const workSoFar = Math.max(1, day - [...off].filter(d => d <= day).length);
+    const forecast = current > 0 ? Math.round((current / workSoFar) * workAll) : 0;
+    return { name, ...(staffId ? { staffId } : {}), months: ms, current, forecast };
+  });
+  people.sort((a, b) => b.current - a.current || b.forecast - a.forecast);
+  return { month, people, months };
+}

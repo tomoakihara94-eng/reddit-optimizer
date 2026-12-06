@@ -185,6 +185,9 @@
 
 - 社内の販売管理（car-auction-db.oowa-matsushita.workers.dev の #seiseki）の共有 API `GET /api/shared/performance?from=YYYY-MM`（ヘッダー `x-api-key` ＝ 環境変数 `MMS_API_KEY`、大和さん発行）から、2か月前の月から3か月分を読む
 - 取り込み: 1日1回（公休表と同じく `/status` のたび、日本時間のその日の最初の1回。ユーザー指定）→ `dispatch:performance`。まだなければ `GET /performance` のときに1回。管理者は `?refresh=1` で今すぐ
+- 返事の形（大和さんの API）: `rows: [{ month: 'YYYY-MM', staff: '浅倉康介', name: '浅倉 康介', retail, wholesale, total }]`。`GET /performance` はそのままの rows に加えて、1人ずつまとめた `people`（月ごとの小売・卸、今月の小売 `current`、着地予想 `forecast`）を返す（`buildPerformance`）
+- 名前の突き合わせ（`matchStaff`）: 受付用の名前（馬塚 基成）→ 名字（浅倉。同じ名字の営業が2人いれば使わない）→ 下の名前（基成・孝宏）
+- 着地予想: 今月ここまでの小売 ÷ 今月ここまでの出勤日数 × 今月の出勤日数（公休表がある人は公休を除く、ない人は暦日）。販売管理の画面の着地予想と計算が違うことがある
 - `GET /performance` は営業のスマホか管理者だけ。取り込みページに「読み込んでみる」（中身の確認用）
 
 ## 投票率（`src/lib/dispatch-stats.ts`、2026-11-04〜）
