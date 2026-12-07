@@ -4,7 +4,7 @@ import { getFastRules, blockedAffinity, gatedStaffIds } from './dispatch-fast';
 import { finalizeIfDecided } from './dispatch-result';
 import { planPush, recordPush, type PushLog, type SkipReason } from './dispatch-pushlog';
 import { markNotified } from './dispatch-stats';
-import { offStaffOn } from './dispatch-offdays';
+import { kuniStaffOn, offStaffOn } from './dispatch-offdays';
 
 const PUSH_TTL_SECONDS = 120;
 
@@ -34,6 +34,8 @@ export async function sendVisitPush(
   // 来店の通知は「電話問い合わせだけ受ける」人には送らない
   if (meta.kind !== 'inquiry') {
     for (const id of await getInquiryOnly(redis)) if (!exclude[id]) exclude = { ...exclude, [id]: '問い合わせのみ' };
+    // 公休表で「国」（国一店で出勤）の日は、来店の通知を送らない＝電話問い合わせだけ（2026-12-07 ユーザー指定。受付の指名 force は除く）
+    if (!meta.force) for (const id of await kuniStaffOn(redis).catch(() => [] as string[])) if (!exclude[id]) exclude = { ...exclude, [id]: '国一出勤' };
   }
   const staffIds = (await getStaff(redis)).map(s => s.id);
   // force: 受付で担当が指名されたとき。通知OFF・担当後の停止・夜間でもその人には届ける（2026-11-24 ユーザー指定）

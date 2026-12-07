@@ -136,6 +136,7 @@
 - 表の形: A1 がその月の日付（2026/12/25 など）、1行目の「アプリ名称」より右の数字が日、D 列「アプリ名称」がアプリの営業名（「該当なし」は飛ばす）。セルが「休」なら公休、「国」「出」・空欄は出勤（ユーザー指定）。`parseOffdays`
 - 保存: `dispatch:offdays:YYYY-MM`（{ staffId: [日] }、120日）。`/status` のたびに呼び、日本時間の1日1回だけ取り込む（`syncOffdaysDaily`、2026-11-25 ユーザー指定で1時間→1日）。管理者の「今すぐ取り込む」も
 - 本人の切り替え: 営業画面「今日：出勤／公休」→ `POST /attendance { staffId, off, token }`（本人のスマホだけ、今日だけ、`dispatch:attendance:YYYY-MM-DD`）。表より優先
+- 「国」（国一店で出勤。2026-12-07〜 ユーザー指定）: その日は**電話問い合わせの通知だけ**（来店は送らない、理由「国一出勤」。受付の指名 force は除く）。`dispatch:offdays_kuni:YYYY-MM`、`kuniStaffOn`。`/status` の `inquiryOnly` にも含め（今のアプリは来店の画面を出さない）、別に `kuniToday`
 - 通知: 今日公休の人には来店も問い合わせも送らない（理由「公休」）。受付の指名（force）は除く
 - 「ウェブページ」形式のリンク（`…/pubhtml?gid=…`）を貼られても、保存時に `…/pub?…&output=csv` に直す（`toCsvUrl`、2026-11-26〜）
 - パソコンからも: `/dispatch/inventory`（在庫と同じページ）で、公開リンクの登録・今すぐ取り込み、またはシートをダウンロードした CSV を直接送る（`POST /offdays`、`Content-Type: text/csv`、`importOffdaysCsv`。公開しなくてよいが毎朝の自動取り込みはない）（2026-11-26〜）

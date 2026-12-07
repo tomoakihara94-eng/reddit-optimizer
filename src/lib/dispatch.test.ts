@@ -829,3 +829,15 @@ test('LINE当番: 振り分け役は石神→基成→孝宏、ほかの人を�
   assert.equal(await advance(redis, 'assign', '石神', now), 'hara');
   assert.equal((await getRota(redis)).index, 1);
 });
+
+test('公休表の「国」（国一店で出勤）: その日は来店の通知を送らない（問い合わせだけ）', async () => {
+  const { parseOffdays, kuniStaffOn } = await import('./dispatch-offdays');
+  const csv = ['2026/12/25,名字,名前,アプリ名称,1,2,3', '浅倉,浅倉,康介,浅倉,休,国,', '原,原,,原,,,国'].join('\n');
+  const p = parseOffdays(csv, [{ id: 'asakura', name: '浅倉' }, { id: 'hara', name: '原' }])!;
+  assert.deepEqual(p.off, { asakura: [1], hara: [] });
+  assert.deepEqual(p.kuni, { asakura: [2], hara: [3] });
+  const store: Record<string, any> = { 'dispatch:offdays_kuni:2026-12': JSON.stringify(p.kuni) };
+  const redis: any = { get: async (k: string) => store[k] ?? null };
+  assert.deepEqual(await kuniStaffOn(redis, Date.UTC(2026, 11, 2, 3)), ['asakura']); // JST 12/2
+  assert.deepEqual(await kuniStaffOn(redis, Date.UTC(2026, 11, 3, 3)), ['hara']);
+});

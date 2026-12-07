@@ -4,7 +4,7 @@ import { parsePresses } from '@/lib/dispatch-winner';
 import { finalizeIfDecided } from '@/lib/dispatch-result';
 import { getLeader } from '@/lib/dispatch-leader';
 import { hasPhoto, cleanupPhotos } from '@/lib/dispatch-photo';
-import { offStaffOn, syncOffdaysDaily } from '@/lib/dispatch-offdays';
+import { kuniStaffOn, offStaffOn, syncOffdaysDaily } from '@/lib/dispatch-offdays';
 import { syncPlacesDaily } from '@/lib/dispatch-places';
 import { syncPerformanceDaily } from '@/lib/dispatch-performance';
 import { after } from 'next/server';
@@ -26,13 +26,15 @@ export async function GET(req: Request) {
   const mutes = await getActiveMutes(redis);
   const muteReasons = await getActiveMuteReasons(redis).catch(() => ({}));
   const quiet = isQuietHours(); // 差配者画面に「夜間は通知なし」を出すため
-  const inquiryOnly = await getInquiryOnly(redis).catch(() => []); // 電話問い合わせだけ受ける営業
+  // 電話問い合わせだけ受ける営業。公休表で今日「国」（国一店で出勤）の人も含める（2026-12-07〜。今のアプリはこれで来店の画面を出さない）
+  const kuniToday = await kuniStaffOn(redis).catch(() => [] as string[]);
+  const inquiryOnly = [...new Set([...(await getInquiryOnly(redis).catch(() => [] as string[])), ...kuniToday])];
   const leader = await getLeader(redis).catch(() => null);          // 今日の責任者
   const offToday = await offStaffOn(redis).catch(() => [] as string[]); // 今日公休の営業
   // LINE当番（2026-12-07〜）: 今日の振り分け役と振り分け待ちの件数（名前は出さない）。見落とし対策の知らせ直しも
   const line = await lineSummary(redis, offToday).catch(() => null);
   after(() => remindLinePending(redis).catch(() => {}));
-  if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, leader, offToday, quiet, line }, { headers: { 'Cache-Control': 'no-store' } });
+  if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, kuniToday, leader, offToday, quiet, line }, { headers: { 'Cache-Control': 'no-store' } });
 
   const rawConditions = (await redis.hgetall(CONDITIONS_KEY)) ?? {};
   const conditions = rawConditions as Record<string, string>;
@@ -51,13 +53,13 @@ export async function GET(req: Request) {
     const customerType = staffId && staffId === event.winner?.id ? event.customerType ?? null : undefined;
     // 受付で担当に選ばれた本人には「いけない」を出す（予約・ご指名。2026-12-02〜）
     const declinable = !!staffId && canDecline(event, staffId);
-    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, ...(declinable ? { declinable: true } : {}), conditions, mutes, muteReasons, inquiryOnly, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
+    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, ...(declinable ? { declinable: true } : {}), conditions, mutes, muteReasons, inquiryOnly, kuniToday, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
   }
 
   const winner = await finalizeIfDecided(redis, event);
   if (winner) {
     const customerType = staffId && staffId === winner.id ? event.customerType ?? null : undefined;
-    return NextResponse.json({ status: 'assigned', winner, eventId: event.id, ...kindInfo, conditions, mutes, muteReasons, inquiryOnly, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
+    return NextResponse.json({ status: 'assigned', winner, eventId: event.id, ...kindInfo, conditions, mutes, muteReasons, inquiryOnly, kuniToday, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
   }
 
   const raw = (await redis.hgetall(PRESSES_KEY)) ?? {};
@@ -77,6 +79,7 @@ export async function GET(req: Request) {
     mutes,
     muteReasons,
     inquiryOnly,
+    kuniToday,
     leader,
     offToday,
     line,
