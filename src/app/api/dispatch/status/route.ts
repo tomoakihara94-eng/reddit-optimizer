@@ -11,6 +11,7 @@ import { after } from 'next/server';
 import { WINDOW_MS, isQuietHours } from '@/lib/dispatch-config';
 import { getFastRules, closeSec } from '@/lib/dispatch-fast';
 import { canDecline } from '@/lib/dispatch-decline';
+import { lineSummary, remindLinePending } from '@/lib/dispatch-line';
 
 export async function GET(req: Request) {
   // 営業アプリは自分の staffId を付けて問い合わせる。当選者本人にだけお客様タイプを返す
@@ -28,7 +29,10 @@ export async function GET(req: Request) {
   const inquiryOnly = await getInquiryOnly(redis).catch(() => []); // 電話問い合わせだけ受ける営業
   const leader = await getLeader(redis).catch(() => null);          // 今日の責任者
   const offToday = await offStaffOn(redis).catch(() => [] as string[]); // 今日公休の営業
-  if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, leader, offToday, quiet }, { headers: { 'Cache-Control': 'no-store' } });
+  // LINE当番（2026-12-07〜）: 今日の振り分け役と振り分け待ちの件数（名前は出さない）。見落とし対策の知らせ直しも
+  const line = await lineSummary(redis, offToday).catch(() => null);
+  after(() => remindLinePending(redis).catch(() => {}));
+  if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, leader, offToday, quiet, line }, { headers: { 'Cache-Control': 'no-store' } });
 
   const rawConditions = (await redis.hgetall(CONDITIONS_KEY)) ?? {};
   const conditions = rawConditions as Record<string, string>;
@@ -47,13 +51,13 @@ export async function GET(req: Request) {
     const customerType = staffId && staffId === event.winner?.id ? event.customerType ?? null : undefined;
     // 受付で担当に選ばれた本人には「いけない」を出す（予約・ご指名。2026-12-02〜）
     const declinable = !!staffId && canDecline(event, staffId);
-    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, ...(declinable ? { declinable: true } : {}), conditions, mutes, muteReasons, inquiryOnly, leader, offToday, ...(customerType !== undefined ? { customerType } : {}) });
+    return NextResponse.json({ status: 'assigned', winner: event.winner, eventId: event.id, ...kindInfo, ...(declinable ? { declinable: true } : {}), conditions, mutes, muteReasons, inquiryOnly, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
   }
 
   const winner = await finalizeIfDecided(redis, event);
   if (winner) {
     const customerType = staffId && staffId === winner.id ? event.customerType ?? null : undefined;
-    return NextResponse.json({ status: 'assigned', winner, eventId: event.id, ...kindInfo, conditions, mutes, muteReasons, inquiryOnly, leader, offToday, ...(customerType !== undefined ? { customerType } : {}) });
+    return NextResponse.json({ status: 'assigned', winner, eventId: event.id, ...kindInfo, conditions, mutes, muteReasons, inquiryOnly, leader, offToday, line, ...(customerType !== undefined ? { customerType } : {}) });
   }
 
   const raw = (await redis.hgetall(PRESSES_KEY)) ?? {};
@@ -75,6 +79,7 @@ export async function GET(req: Request) {
     inquiryOnly,
     leader,
     offToday,
+    line,
     ...kindInfo,
     conditions,
   });

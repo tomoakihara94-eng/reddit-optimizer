@@ -194,3 +194,27 @@ async function pushTo(redis: Redis, staffId: string, title: string, body: string
   }).catch(() => null);
   return !!res?.ok;
 }
+
+// ─── 振り分け待ちの知らせ直し（2026-12-07〜。ユーザー指定「携帯を閉じていても石神さんにちゃんと」）───
+//   通知は Expo push（アプリを閉じていても・画面ロック中でも届く。集中モード中でも出る time-sensitive）
+//   それでも見落としに備えて、振り分けられないまま 5分・15分たったら、振り分け役にもう一度知らせる（/status のたびに確かめる。1件につき各1回）
+const REMIND_AT_MIN = [5, 15];
+export async function remindLinePending(redis: Redis, now = Date.now()) {
+  const pending = await getPending(redis);
+  if (!pending.length) return;
+  const off = new Set(await offStaffOn(redis, now));
+  const sorter = sorterOf(off);
+  if (!sorter) return;
+  for (const p of pending) {
+    for (const m of REMIND_AT_MIN) {
+      if (now - p.t < m * 60_000) continue;
+      if (!(await redis.set(`dispatch:line_remind:${p.id}:${m}`, '1', { nx: true, ex: 2 * 86400 }))) continue;
+      await pushTo(redis, sorter, `💬 まだ振り分けていません：${p.name} 様`, `LINE の新規から ${m}分たちました。アプリの LINE当番で担当を決めてください`);
+    }
+  }
+}
+
+// /status に載せる分（だれでも見られるので、お客様の名前は出さない。件数と振り分け役だけ）
+export async function lineSummary(redis: Redis, off: string[]) {
+  return { sorter: sorterOf(new Set(off)), pending: (await getPending(redis)).length };
+}
