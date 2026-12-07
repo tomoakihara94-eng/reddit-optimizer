@@ -3,23 +3,26 @@ import { getRedis, getStaff } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { deviceCheck } from '@/lib/dispatch-tokens';
-import { advance, getRota, notifyLineAssignee, rotaState, setRota, undo } from '@/lib/dispatch-line';
+import { SORTERS, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo } from '@/lib/dispatch-line';
 
 // LINE当番（2026-12-06〜。src/lib/dispatch-line.ts）
-//   GET … いまの担当・次の人・今日休みで飛ばす人・今日の記録・順番・押せる人。営業のスマホか管理者
-//   POST { action: 'assign' | 'skip' | 'undo', staffId?, token? } … 押せるのは管理者（暗証番号）か、押せる人に選ばれた営業の本人のスマホ
+//   GET ?date=YYYY-MM-DD … いまの担当・次の人・今日休みで飛ばす人・振り分け待ち（LINE の新規）・その日の記録（なしは今日）。営業のスマホか管理者
+//   POST { action: 'assign' | 'skip' | 'undo' | 'dismiss', staffId?, token?, pendingId?, to? }
+//     押せるのは管理者（暗証番号）・振り分け役（石神・基成・孝宏）・押せる人に選ばれた営業（どれも本人のスマホ）
+//     assign + pendingId: 振り分け待ちの LINE のお客様を回す。to で当番の順以外の人も選べる（矢印は動かさない）
+//     dismiss + pendingId: 振り分け待ちから外す（いたずら・間違いなど）
 //   POST { action: 'config', order?, pressers?, index? } … 管理者だけ（順番・押せる人・矢印の位置）
 export async function GET(req: NextRequest) {
   const redis = getRedis();
   if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  return NextResponse.json(await rotaState(redis), { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json(await rotaState(redis, Date.now(), new URL(req.url).searchParams.get('date') ?? undefined), { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(req: NextRequest) {
   const redis = getRedis();
-  const body = await req.json().catch(() => ({})) as { action?: string; staffId?: string; token?: string; order?: string[]; pressers?: string[]; index?: number };
+  const body = await req.json().catch(() => ({})) as { action?: string; staffId?: string; token?: string; order?: string[]; pressers?: string[]; index?: number; pendingId?: string; to?: string };
   const admin = isAdmin(req);
 
   if (body.action === 'config') {
@@ -33,15 +36,23 @@ export async function POST(req: NextRequest) {
   let by = '差配者';
   if (!admin) {
     const r = await getRota(redis);
-    if (!body.staffId || !r.pressers.includes(body.staffId)) return NextResponse.json({ error: 'not allowed' }, { status: 403 });
+    if (!body.staffId || !(r.pressers.includes(body.staffId) || SORTERS.includes(body.staffId))) return NextResponse.json({ error: 'not allowed' }, { status: 403 });
     if ((await deviceCheck(redis, body.staffId, body.token)) !== 'ok') return NextResponse.json({ error: 'not this device' }, { status: 403 });
     by = staff.find(s => s.id === body.staffId)?.name ?? body.staffId;
   }
 
+  if (body.action === 'dismiss') {
+    if (body.pendingId) await removePending(redis, body.pendingId);
+    return NextResponse.json(await rotaState(redis));
+  }
   if (body.action === 'assign' || body.action === 'skip') {
-    const who = await advance(redis, body.action, by);
+    const to = body.to && staff.some(x => x.id === body.to) ? body.to : undefined;
+    const line = body.action === 'assign' && body.pendingId ? (await getPending(redis)).find(p => p.id === body.pendingId) : undefined;
+    if (body.pendingId && body.action === 'assign' && !line) return NextResponse.json({ error: 'もう振り分け済みです' }, { status: 409 });
+    const who = await advance(redis, body.action, by, Date.now(), { ...(to ? { to } : {}), ...(line ? { line } : {}) });
     if (!who) return NextResponse.json({ error: '今日は全員お休みです' }, { status: 409 });
-    if (body.action === 'assign') await notifyLineAssignee(redis, who, by);
+    if (line) await removePending(redis, line.id);
+    if (body.action === 'assign') await notifyLineAssignee(redis, who, by, line?.name);
     return NextResponse.json({ ...(await rotaState(redis)), done: { action: body.action, staffId: who } });
   }
   if (body.action === 'undo') {

@@ -2,6 +2,7 @@ import type { Redis } from '@upstash/redis';
 import { EXPO_TOKENS_KEY, getStaff } from './dispatch-redis';
 import { offStaffOn } from './dispatch-offdays';
 import { jstDate } from './dispatch-result';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
 
 // LINE当番（2026-12-06〜。ユーザー指定）。お店の LINE 公式アカウントに新規の通知が来たら、紙の円盤（くるくる回す当番表）の
 //   黒矢印の人が担当、以降は時計回り。その日休みの人は飛ばす —— をアプリで
@@ -10,11 +11,16 @@ import { jstDate } from './dispatch-result';
 //   ・「LINEの新規が来た！」で、いまの担当に決めて通知 → 矢印をその次へ。「1つ戻す」「飛ばす」も
 //   ・押せるのは限られた人（ユーザー指定）: 管理者の暗証番号（差配者・管理者）か、管理者が選んだ営業の本人のスマホ
 export const LINE_ROTA_KEY = 'dispatch:line_rota'; // JSON: Rota
-const logKey = (date: string) => `dispatch:line_log:${date}`; // リスト（新しい順）: LogEntry
-const LOG_TTL = 60 * 86400;
+export const logKey = (date: string) => `dispatch:line_log:${date}`; // リスト（新しい順）: LogEntry
+const LOG_TTL = 366 * 86400; // 1年（2026-12-07 ユーザー指定）
+export const LINE_PENDING_KEY = 'dispatch:line_pending'; // JSON: Pending[]（振り分け待ち）
+const LINE_SEEN_KEY = 'dispatch:line_seen';               // セット: 一度通知したお客様（LINE の userId のハッシュ）
+// 振り分け役（2026-12-07 ユーザー指定）: 石神 → 休みなら基成 → 2人とも休みなら孝宏
+export const SORTERS = ['ishigami', 'motonari', 'takahiro'];
 
 export type Rota = { order: string[]; index: number; pressers: string[] };
-export type LogEntry = { t: number; staffId: string; action: 'assign' | 'skip'; by: string; prevIndex: number };
+export type LogEntry = { t: number; staffId: string; action: 'assign' | 'skip'; by: string; prevIndex: number; lineName?: string; pendingId?: string };
+export type Pending = { id: string; t: number; name: string; uid: string };
 
 // 紙の円盤の順（2026-12-06 の写真。「弟」＝教徳）。矢印は「原」
 export const DEFAULT_ROTA: Rota = {
@@ -52,29 +58,49 @@ export function upcomingOf(r: Rota, off: Set<string>, count = 4): string[] {
   return out;
 }
 
-export async function rotaState(redis: Redis, now = Date.now()) {
+export async function rotaState(redis: Redis, now = Date.now(), date?: string) {
   const r = await getRota(redis);
   const off = new Set(await offStaffOn(redis, now));
   const cur = currentOf(r, off);
-  const log = (((await redis.lrange(logKey(jstDate(now)), 0, 49)) ?? []) as unknown[]).map(x => (typeof x === 'string' ? JSON.parse(x) : x) as LogEntry);
+  const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : jstDate(now);
+  const log = (((await redis.lrange(logKey(day), 0, 199)) ?? []) as unknown[]).map(x => (typeof x === 'string' ? JSON.parse(x) : x) as LogEntry);
   return {
     order: r.order, index: r.index, pressers: r.pressers,
-    current: cur?.staffId ?? null, upcoming: upcomingOf(r, off), offToday: r.order.filter(id => off.has(id)), log,
+    current: cur?.staffId ?? null, upcoming: upcomingOf(r, off), offToday: r.order.filter(id => off.has(id)),
+    date: day, log, pending: await getPending(redis), sorter: sorterOf(off), sorters: SORTERS,
   };
 }
 
+// 振り分け役（休みでない最初の人）
+export const sorterOf = (off: Set<string>) => SORTERS.find(id => !off.has(id)) ?? null;
+
+export async function getPending(redis: Redis): Promise<Pending[]> {
+  const raw = await redis.get(LINE_PENDING_KEY);
+  return raw ? ((typeof raw === 'string' ? JSON.parse(raw) : raw) as Pending[]) : [];
+}
+const savePending = (redis: Redis, p: Pending[]) => redis.set(LINE_PENDING_KEY, JSON.stringify(p));
+export async function removePending(redis: Redis, id: string): Promise<Pending | null> {
+  const list = await getPending(redis);
+  const hit = list.find(p => p.id === id) ?? null;
+  if (hit) await savePending(redis, list.filter(p => p.id !== id));
+  return hit;
+}
+
 // 担当を決める（assign）／飛ばす（skip）。決めた人（飛ばした人）を返す
-export async function advance(redis: Redis, action: 'assign' | 'skip', by: string, now = Date.now()): Promise<string | null> {
+//   to: 当番の順以外の人を選んだとき（矢印は動かさない）。line: 振り分け待ちの LINE のお客様（記録に名前を残す）
+export async function advance(redis: Redis, action: 'assign' | 'skip', by: string, now = Date.now(), opt: { to?: string; line?: Pending } = {}): Promise<string | null> {
   const r = await getRota(redis);
   const off = new Set(await offStaffOn(redis, now));
   const cur = currentOf(r, off);
-  if (!cur) return null;
-  const entry: LogEntry = { t: now, staffId: cur.staffId, action, by, prevIndex: r.index };
-  await saveRota(redis, { ...r, index: (cur.pos + 1) % r.order.length });
+  const target = opt.to ?? cur?.staffId;
+  if (!target) return null;
+  const entry: LogEntry = { t: now, staffId: target, action, by, prevIndex: r.index, ...(opt.line ? { lineName: opt.line.name, pendingId: opt.line.id } : {}) };
+  // 当番の順どおり（いまの担当）に回したときだけ矢印を進める
+  if (cur && target === cur.staffId) await saveRota(redis, { ...r, index: (cur.pos + 1) % r.order.length });
   const key = logKey(jstDate(now));
   await redis.lpush(key, JSON.stringify(entry));
   await redis.expire(key, LOG_TTL);
-  return cur.staffId;
+  return target;
 }
 
 // 1つ戻す（今日の最後の操作を取り消して、矢印を元の位置へ）
@@ -103,16 +129,68 @@ export async function setRota(redis: Redis, patch: Partial<Rota>) {
 }
 
 // 担当になった人のスマホに知らせる（来店通知とは別。応答ボタンなし。夜間・通知OFFでも送る＝人が押した時だけなので）
-export async function notifyLineAssignee(redis: Redis, staffId: string, by: string) {
+export async function notifyLineAssignee(redis: Redis, staffId: string, by: string, lineName?: string) {
   const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
   if (!token) return false;
   const res = await fetch('https://exp.host/--/api/v2/push/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify([{
       to: token, sound: 'raiten.wav', channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600,
-      title: '💬 LINE の新規お問い合わせ', body: `あなたが担当です（LINE当番・押した人：${by}）。LINE 公式アカウントを確認してください`,
+      title: lineName ? `💬 LINE の新規：${lineName} 様` : '💬 LINE の新規お問い合わせ', body: `あなたが担当です（振り分け：${by}）。LINE 公式アカウントを確認してください`,
       data: { kind: 'line', staffId },
     }]),
+  }).catch(() => null);
+  return !!res?.ok;
+}
+
+// ─── LINE 公式アカウント（Messaging API）からの通知（2026-12-07〜） ───
+//   新規 ＝ 友だち追加（follow）のときだけ。ブロック解除（isUnblocked）は前からのお客様なので除く。
+//   メッセージ（message）だけでは新規にしない → 以前からの友だち（1年前に追加した人など）が送ってきても通知しない（ユーザー指定）
+//   同じお客様は二度と通知しない（userId のハッシュを覚える。userId そのものは保存しない）
+export function verifyLineSignature(body: string, signature: string | null, secret: string): boolean {
+  if (!signature) return false;
+  const mac = createHmac('sha256', secret).update(body).digest();
+  const sig = Buffer.from(signature, 'base64');
+  return sig.length === mac.length && timingSafeEqual(sig, mac);
+}
+const uidHash = (uid: string) => createHash('sha256').update(`line:${uid}`).digest('base64url').slice(0, 24);
+
+type LineEvent = { type: string; source?: { userId?: string }; follow?: { isUnblocked?: boolean }; timestamp?: number };
+export function newFriendIds(events: LineEvent[]): string[] {
+  return events.filter(e => e.type === 'follow' && !e.follow?.isUnblocked && e.source?.userId).map(e => e.source!.userId!);
+}
+
+async function lineProfileName(uid: string): Promise<string> {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token) return 'LINE のお客様';
+  const res = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(uid)}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+  const d = res?.ok ? await res.json().catch(() => null) as { displayName?: string } | null : null;
+  return d?.displayName?.slice(0, 40) || 'LINE のお客様';
+}
+
+// 新しい友だちを振り分け待ちにして、振り分け役に知らせる。足した数を返す
+export async function handleNewFriends(redis: Redis, uids: string[], now = Date.now()): Promise<number> {
+  let added = 0;
+  for (const uid of uids) {
+    const h = uidHash(uid);
+    if (!(await redis.sadd(LINE_SEEN_KEY, h))) continue; // もう知っているお客様
+    const name = await lineProfileName(uid);
+    const item: Pending = { id: `${now.toString(36)}${added}`, t: now, name, uid: h };
+    await savePending(redis, [...(await getPending(redis)), item].slice(-50));
+    added++;
+    const off = new Set(await offStaffOn(redis, now));
+    const sorter = sorterOf(off);
+    if (sorter) await pushTo(redis, sorter, `💬 LINE 新規：${name} 様`, '振り分けてください（アプリの LINE当番）');
+  }
+  return added;
+}
+
+async function pushTo(redis: Redis, staffId: string, title: string, body: string) {
+  const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
+  if (!token) return false;
+  const res = await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify([{ to: token, sound: 'raiten.wav', channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600, title, body, data: { kind: 'line', staffId } }]),
   }).catch(() => null);
   return !!res?.ok;
 }

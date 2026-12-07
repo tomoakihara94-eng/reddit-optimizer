@@ -796,3 +796,36 @@ test('LINE当番: 矢印から時計回り、今日休みの人は飛ばす、�
   assert.equal((await rotaState(redis, now)).current, 'kondo');            // 戻すと近藤に
   assert.equal((await rotaState(redis, now)).log.length, 1);
 });
+
+test('LINE の Webhook: 新規は友だち追加だけ（ブロック解除・メッセージだけは除く）、署名を確かめる', async () => {
+  const { newFriendIds, verifyLineSignature } = await import('./dispatch-line');
+  const { createHmac } = await import('crypto');
+  assert.deepEqual(newFriendIds([
+    { type: 'follow', source: { userId: 'U1' }, follow: { isUnblocked: false } },
+    { type: 'follow', source: { userId: 'U2' }, follow: { isUnblocked: true } },   // ブロック解除 → 前からのお客様
+    { type: 'message', source: { userId: 'U3' } },                                 // 以前からの友だちのメッセージ → 通知しない
+  ]), ['U1']);
+  const body = '{"events":[]}';
+  const sig = createHmac('sha256', 'secret').update(body).digest('base64');
+  assert.ok(verifyLineSignature(body, sig, 'secret'));
+  assert.ok(!verifyLineSignature(body, sig, 'other'));
+  assert.ok(!verifyLineSignature(body, null, 'secret'));
+});
+
+test('LINE当番: 振り分け役は石神→基成→孝宏、ほかの人を選んだら矢印は動かさない', async () => {
+  const { sorterOf, advance, getRota } = await import('./dispatch-line');
+  assert.equal(sorterOf(new Set()), 'ishigami');
+  assert.equal(sorterOf(new Set(['ishigami'])), 'motonari');
+  assert.equal(sorterOf(new Set(['ishigami', 'motonari'])), 'takahiro');
+  const store: Record<string, any> = { 'dispatch:line_rota': JSON.stringify({ order: ['hara', 'yamato'], index: 0, pressers: [] }) };
+  const redis: any = {
+    get: async (k: string) => store[k] ?? null, set: async (k: string, v: string) => { store[k] = v; },
+    hgetall: async (k: string) => store[k] ?? null, lpush: async (k: string, v: string) => { (store[k] ??= []).unshift(v); }, expire: async () => 1,
+  };
+  const now = Date.UTC(2026, 11, 7, 3);
+  assert.equal(await advance(redis, 'assign', '石神', now, { to: 'kondo', line: { id: 'p1', t: now, name: '山田', uid: 'h' } }), 'kondo');
+  assert.equal((await getRota(redis)).index, 0); // 当番の順以外 → 矢印はそのまま
+  assert.ok(store['dispatch:line_log:2026-12-07'][0].includes('山田'));
+  assert.equal(await advance(redis, 'assign', '石神', now), 'hara');
+  assert.equal((await getRota(redis)).index, 1);
+});
