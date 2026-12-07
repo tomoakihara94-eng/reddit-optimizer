@@ -17,6 +17,11 @@ export const LINE_PENDING_KEY = 'dispatch:line_pending'; // JSON: Pending[]（�
 const LINE_SEEN_KEY = 'dispatch:line_seen';               // セット: 一度通知したお客様（LINE の userId のハッシュ）
 // 振り分け役（2026-12-07 ユーザー指定）: 石神 → 休みなら基成 → 2人とも休みなら孝宏
 export const SORTERS = ['ishigami', 'motonari', 'takahiro'];
+// 振り分け役への通知は、振り分け役がポップアップの出るアプリ（1.1.89〜）にするまで止める（2026-12-07 ユーザー指定「石神さんが更新するまで通知を止めて」）
+//   1.1.89 のアプリは、振り分け待ちがあると自動で GET /line を読む → 振り分け役のスマホから読まれたら再開（このキーが立つ）
+const LINE_SORTER_READY_KEY = 'dispatch:line_sorter_ready';
+export async function markSorterReady(redis: Redis) { await redis.set(LINE_SORTER_READY_KEY, String(Date.now())); }
+const sorterReady = async (redis: Redis) => !!(await redis.get(LINE_SORTER_READY_KEY));
 
 export type Rota = { order: string[]; index: number; pressers: string[] };
 export type LogEntry = { t: number; staffId: string; action: 'assign' | 'skip'; by: string; prevIndex: number; lineName?: string; pendingId?: string };
@@ -180,7 +185,7 @@ export async function handleNewFriends(redis: Redis, uids: string[], now = Date.
     added++;
     const off = new Set(await offStaffOn(redis, now));
     const sorter = sorterOf(off);
-    if (sorter) await pushTo(redis, sorter, `💬 LINE 新規：${name} 様`, '振り分けてください（アプリの LINE当番）');
+    if (sorter && (await sorterReady(redis))) await pushTo(redis, sorter, `💬 LINE 新規：${name} 様`, '振り分けてください（アプリの LINE当番）');
   }
   return added;
 }
@@ -204,7 +209,7 @@ export async function remindLinePending(redis: Redis, now = Date.now()) {
   if (!pending.length) return;
   const off = new Set(await offStaffOn(redis, now));
   const sorter = sorterOf(off);
-  if (!sorter) return;
+  if (!sorter || !(await sorterReady(redis))) return;
   for (const p of pending) {
     for (const m of REMIND_AT_MIN) {
       if (now - p.t < m * 60_000) continue;

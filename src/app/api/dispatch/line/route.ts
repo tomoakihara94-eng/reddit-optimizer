@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRedis, getStaff } from '@/lib/dispatch-redis';
+import { getRedis, getStaff, EXPO_TOKENS_KEY } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { deviceCheck } from '@/lib/dispatch-tokens';
-import { SORTERS, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo } from '@/lib/dispatch-line';
+import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo } from '@/lib/dispatch-line';
 
 // LINE当番（2026-12-06〜。src/lib/dispatch-line.ts）
 //   GET ?date=YYYY-MM-DD … いまの担当・次の人・今日休みで飛ばす人・振り分け待ち（LINE の新規）・その日の記録（なしは今日）。営業のスマホか管理者
@@ -16,6 +16,12 @@ export async function GET(req: NextRequest) {
   const redis = getRedis();
   if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+  // 振り分け役のスマホから読まれた ＝ 新しいアプリになった → 振り分け役への通知を再開（2026-12-07〜）
+  const tok = req.headers.get('x-device-token');
+  if (tok) {
+    const tokens = ((await redis.hgetall(EXPO_TOKENS_KEY)) ?? {}) as Record<string, string>;
+    if (SORTERS.some(id => tokens[id] === tok)) await markSorterReady(redis);
   }
   return NextResponse.json(await rotaState(redis, Date.now(), new URL(req.url).searchParams.get('date') ?? undefined), { headers: { 'Cache-Control': 'no-store' } });
 }
