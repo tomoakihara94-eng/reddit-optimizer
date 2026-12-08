@@ -254,7 +254,7 @@ export async function ack(redis: Redis, staffId: string, id: string, now = Date.
 export async function withAcks(redis: Redis, log: LogEntry[]): Promise<(LogEntry & { ackAt?: number })[]> {
   const ids = log.filter(l => l.action === 'assign').map(ackIdOf);
   if (!ids.length) return log;
-  const vals = ((await redis.hmget(LINE_ACKS_KEY, ...ids)) ?? {}) as Record<string, unknown>;
+  const vals = ((await redis.hmget(LINE_ACKS_KEY, ...ids).catch(() => null)) ?? {}) as Record<string, unknown>;
   return log.map(l => { const v = vals[ackIdOf(l)]; return v ? { ...l, ackAt: Number(v) } : l; });
 }
 // /status に載せる分: 確認待ちがある営業と件数（名前は出さない）

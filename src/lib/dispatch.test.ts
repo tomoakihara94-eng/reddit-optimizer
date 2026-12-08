@@ -784,6 +784,7 @@ test('LINE当番: 矢印から時計回り、今日休みの人は飛ばす、�
     lpop: async (k: string) => (store[k] ?? []).shift() ?? null,
     lrange: async (k: string) => store[k] ?? [],
     expire: async () => 1,
+    hmget: async () => null,
   };
   store['dispatch:line_rota'] = JSON.stringify(r);
   const now = Date.UTC(2026, 11, 6, 3); // JST 12/6
