@@ -10,6 +10,8 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto';
 //   ・「いまの担当」= 矢印の位置から、今日公休でない最初の人（公休表＋本人の「今日：公休」）
 //   ・「LINEの新規が来た！」で、いまの担当に決めて通知 → 矢印をその次へ。「1つ戻す」「飛ばす」も
 //   ・押せるのは限られた人（ユーザー指定）: 管理者の暗証番号（差配者・管理者）か、管理者が選んだ営業の本人のスマホ
+// LINE の通知音（2026-12-08 ユーザー指定。アプリ 1.1.91〜に入っている assets/line_notify.wav。古いアプリは iPhone の標準の音になる）
+const LINE_SOUND = 'line_notify.wav';
 export const LINE_ROTA_KEY = 'dispatch:line_rota'; // JSON: Rota
 export const logKey = (date: string) => `dispatch:line_log:${date}`; // リスト（新しい順）: LogEntry
 const LOG_TTL = 366 * 86400; // 1年（2026-12-07 ユーザー指定）
@@ -140,7 +142,7 @@ export async function notifyLineAssignee(redis: Redis, staffId: string, by: stri
   const res = await fetch('https://exp.host/--/api/v2/push/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify([{
-      to: token, sound: 'raiten.wav', channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600,
+      to: token, sound: LINE_SOUND, channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600,
       title: lineName ? `💬 LINE の新規：${lineName} 様` : '💬 LINE の新規お問い合わせ', body: `あなたが担当です（振り分け：${by}）。LINE 公式アカウントを確認してください`,
       data: { kind: 'line', staffId },
     }]),
@@ -195,15 +197,16 @@ async function pushTo(redis: Redis, staffId: string, title: string, body: string
   if (!token) return false;
   const res = await fetch('https://exp.host/--/api/v2/push/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify([{ to: token, sound: 'raiten.wav', channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600, title, body, data: { kind: 'line', staffId } }]),
+    body: JSON.stringify([{ to: token, sound: LINE_SOUND, channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600, title, body, data: { kind: 'line', staffId } }]),
   }).catch(() => null);
   return !!res?.ok;
 }
 
 // ─── 振り分け待ちの知らせ直し（2026-12-07〜。ユーザー指定「携帯を閉じていても石神さんにちゃんと」）───
 //   通知は Expo push（アプリを閉じていても・画面ロック中でも届く。集中モード中でも出る time-sensitive）
-//   それでも見落としに備えて、振り分けられないまま 5分・15分たったら、振り分け役にもう一度知らせる（/status のたびに確かめる。1件につき各1回）
-const REMIND_AT_MIN = [5, 15];
+//   それでも見落としに備えて、振り分けられないまま 1時間たったら、振り分け役にもう一度知らせる（/status のたびに確かめる。1件につき1回）
+//   2026-12-08 ユーザー指定で 5分・15分 → 1時間に
+const REMIND_AT_MIN = [60];
 export async function remindLinePending(redis: Redis, now = Date.now()) {
   const pending = await getPending(redis);
   if (!pending.length) return;
@@ -214,7 +217,7 @@ export async function remindLinePending(redis: Redis, now = Date.now()) {
     for (const m of REMIND_AT_MIN) {
       if (now - p.t < m * 60_000) continue;
       if (!(await redis.set(`dispatch:line_remind:${p.id}:${m}`, '1', { nx: true, ex: 2 * 86400 }))) continue;
-      await pushTo(redis, sorter, `💬 まだ振り分けていません：${p.name} 様`, `LINE の新規から ${m}分たちました。アプリの LINE当番で担当を決めてください`);
+      await pushTo(redis, sorter, `💬 まだ振り分けていません：${p.name} 様`, `LINE の新規から${m >= 60 ? `${m / 60}時間` : `${m}分`}たちました。アプリの LINE当番で担当を決めてください`);
     }
   }
 }
