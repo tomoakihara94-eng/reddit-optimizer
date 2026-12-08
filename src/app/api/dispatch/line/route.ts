@@ -3,7 +3,7 @@ import { getRedis, getStaff, EXPO_TOKENS_KEY } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { deviceCheck } from '@/lib/dispatch-tokens';
-import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo, ack, addUnacked, getUnacked, ackIdOf } from '@/lib/dispatch-line';
+import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo, ack, refreshPendingNames, addUnacked, getUnacked, ackIdOf } from '@/lib/dispatch-line';
 
 // LINE当番（2026-12-06〜。src/lib/dispatch-line.ts）
 //   GET ?date=YYYY-MM-DD … いまの担当・次の人・今日休みで飛ばす人・振り分け待ち（LINE の新規）・その日の記録（なしは今日）。営業のスマホか管理者
@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     me = Object.entries(tokens).find(([, v]) => v === tok)?.[0];
     if (SORTERS.some(id => tokens[id] === tok)) await markSorterReady(redis);
   }
+  await refreshPendingNames(redis).catch(() => {}); // 名前を取れなかった分を取り直す（1分に1回まで）
   const state = await rotaState(redis, Date.now(), new URL(req.url).searchParams.get('date') ?? undefined);
   return NextResponse.json({ ...state, ...(me ? { me, myUnacked: await getUnacked(redis, me) } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
 }

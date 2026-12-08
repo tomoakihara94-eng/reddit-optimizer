@@ -27,7 +27,9 @@ const sorterReady = async (redis: Redis) => !!(await redis.get(LINE_SORTER_READY
 
 export type Rota = { order: string[]; index: number; pressers: string[] };
 export type LogEntry = { t: number; staffId: string; action: 'assign' | 'skip'; by: string; prevIndex: number; lineName?: string; pendingId?: string };
-export type Pending = { id: string; t: number; name: string; uid: string };
+// userId: 名前を取り直すために、振り分け待ちの間だけ持つ（振り分け・外すで消える）。名前を取れなかったときは name が FALLBACK_NAME
+export type Pending = { id: string; t: number; name: string; uid: string; userId?: string };
+const FALLBACK_NAME = 'LINE のお客様';
 
 // 紙の円盤の順（2026-12-06 の写真。「弟」＝教徳）。矢印は「原」
 export const DEFAULT_ROTA: Rota = {
@@ -74,7 +76,7 @@ export async function rotaState(redis: Redis, now = Date.now(), date?: string) {
   return {
     order: r.order, index: r.index, pressers: r.pressers,
     current: cur?.staffId ?? null, upcoming: upcomingOf(r, off), offToday: r.order.filter(id => off.has(id)),
-    date: day, log, pending: await getPending(redis), sorter: sorterOf(off), sorters: SORTERS,
+    date: day, log, pending: (await getPending(redis)).map(({ userId: _u, uid: _h, ...p }) => p), sorter: sorterOf(off), sorters: SORTERS,
   };
 }
 
@@ -169,10 +171,30 @@ export function newFriendIds(events: LineEvent[]): string[] {
 
 async function lineProfileName(uid: string): Promise<string> {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (!token) return 'LINE のお客様';
+  if (!token) return FALLBACK_NAME;
   const res = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(uid)}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
   const d = res?.ok ? await res.json().catch(() => null) as { displayName?: string } | null : null;
-  return d?.displayName?.slice(0, 40) || 'LINE のお客様';
+  return d?.displayName?.slice(0, 40) || FALLBACK_NAME;
+}
+
+// 名前を取れなかった振り分け待ちの名前を取り直す（2026-12-08〜。トークンを直したあとなど）。1分に1回まで
+//   userId がない古い分は、そのお客様からメッセージなどが届いたときに userId を覚えて取り直す（rememberUserIds）
+export async function refreshPendingNames(redis: Redis) {
+  const list = await getPending(redis);
+  const todo = list.filter(p => p.name === FALLBACK_NAME && p.userId);
+  if (!todo.length || !(await redis.set('dispatch:line_name_retry', '1', { nx: true, ex: 60 }))) return;
+  let changed = false;
+  for (const p of todo) { const n = await lineProfileName(p.userId!); if (n !== FALLBACK_NAME) { p.name = n; changed = true; } }
+  if (changed) await savePending(redis, list);
+}
+export async function rememberUserIds(redis: Redis, uids: string[]) {
+  const list = await getPending(redis);
+  let changed = false;
+  for (const uid of uids) {
+    const p = list.find(x => x.uid === uidHash(uid) && !x.userId);
+    if (p) { p.userId = uid; changed = true; if (p.name === FALLBACK_NAME) p.name = await lineProfileName(uid); }
+  }
+  if (changed) await savePending(redis, list);
 }
 
 // 新しい友だちを振り分け待ちにして、振り分け役に知らせる。足した数を返す
@@ -182,7 +204,7 @@ export async function handleNewFriends(redis: Redis, uids: string[], now = Date.
     const h = uidHash(uid);
     if (!(await redis.sadd(LINE_SEEN_KEY, h))) continue; // もう知っているお客様
     const name = await lineProfileName(uid);
-    const item: Pending = { id: `${now.toString(36)}${added}`, t: now, name, uid: h };
+    const item: Pending = { id: `${now.toString(36)}${added}`, t: now, name, uid: h, userId: uid };
     await savePending(redis, [...(await getPending(redis)), item].slice(-50));
     added++;
     const off = new Set(await offStaffOn(redis, now));
