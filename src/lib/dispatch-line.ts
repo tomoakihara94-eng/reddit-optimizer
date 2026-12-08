@@ -70,7 +70,7 @@ export async function rotaState(redis: Redis, now = Date.now(), date?: string) {
   const off = new Set(await offStaffOn(redis, now));
   const cur = currentOf(r, off);
   const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : jstDate(now);
-  const log = (((await redis.lrange(logKey(day), 0, 199)) ?? []) as unknown[]).map(x => (typeof x === 'string' ? JSON.parse(x) : x) as LogEntry);
+  const log = await withAcks(redis, (((await redis.lrange(logKey(day), 0, 199)) ?? []) as unknown[]).map(x => (typeof x === 'string' ? JSON.parse(x) : x) as LogEntry));
   return {
     order: r.order, index: r.index, pressers: r.pressers,
     current: cur?.staffId ?? null, upcoming: upcomingOf(r, off), offToday: r.order.filter(id => off.has(id)),
@@ -224,5 +224,43 @@ export async function remindLinePending(redis: Redis, now = Date.now()) {
 
 // /status に載せる分（だれでも見られるので、お客様の名前は出さない。件数と振り分け役だけ）
 export async function lineSummary(redis: Redis, off: string[]) {
-  return { sorter: sorterOf(new Set(off)), pending: (await getPending(redis)).length };
+  return { sorter: sorterOf(new Set(off)), pending: (await getPending(redis)).length, unacked: await unackedCounts(redis).catch(() => ({})) };
+}
+
+// ─── 担当の「確認しました」（2026-12-08〜。ユーザー指定）───
+//   振り分け役が「◯◯さんに回す」→ 担当に通知 → 担当のアプリに「確認しました」ボタン → 押すと記録に「✓ 確認 hh:mm」
+//   確認待ち: dispatch:line_unacked（ハッシュ: staffId → JSON Ack[]）。確認した時刻: dispatch:line_acks（ハッシュ: ackId → 時刻）
+const LINE_UNACKED_KEY = 'dispatch:line_unacked';
+const LINE_ACKS_KEY = 'dispatch:line_acks';
+export type Ack = { id: string; t: number; name?: string; by: string };
+export const ackIdOf = (e: Pick<LogEntry, 't' | 'staffId'>) => `${e.t.toString(36)}-${e.staffId}`;
+
+export async function getUnacked(redis: Redis, staffId: string): Promise<Ack[]> {
+  const raw = await redis.hget(LINE_UNACKED_KEY, staffId);
+  return raw ? ((typeof raw === 'string' ? JSON.parse(raw) : raw) as Ack[]) : [];
+}
+export async function addUnacked(redis: Redis, staffId: string, a: Ack) {
+  const list = [...(await getUnacked(redis, staffId)), a].slice(-20);
+  await redis.hset(LINE_UNACKED_KEY, { [staffId]: JSON.stringify(list) });
+}
+export async function ack(redis: Redis, staffId: string, id: string, now = Date.now()): Promise<boolean> {
+  const list = await getUnacked(redis, staffId);
+  if (!list.some(a => a.id === id)) return false;
+  await redis.hset(LINE_UNACKED_KEY, { [staffId]: JSON.stringify(list.filter(a => a.id !== id)) });
+  await redis.hset(LINE_ACKS_KEY, { [id]: String(now) });
+  return true;
+}
+// 記録に確認した時刻を付ける
+export async function withAcks(redis: Redis, log: LogEntry[]): Promise<(LogEntry & { ackAt?: number })[]> {
+  const ids = log.filter(l => l.action === 'assign').map(ackIdOf);
+  if (!ids.length) return log;
+  const vals = ((await redis.hmget(LINE_ACKS_KEY, ...ids)) ?? {}) as Record<string, unknown>;
+  return log.map(l => { const v = vals[ackIdOf(l)]; return v ? { ...l, ackAt: Number(v) } : l; });
+}
+// /status に載せる分: 確認待ちがある営業と件数（名前は出さない）
+export async function unackedCounts(redis: Redis): Promise<Record<string, number>> {
+  const all = ((await redis.hgetall(LINE_UNACKED_KEY)) ?? {}) as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  for (const [id, v] of Object.entries(all)) { const n = ((typeof v === 'string' ? JSON.parse(v) : v) as Ack[]).length; if (n) out[id] = n; }
+  return out;
 }

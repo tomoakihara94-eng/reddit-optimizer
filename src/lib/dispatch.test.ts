@@ -841,3 +841,23 @@ test('公休表の「国」（国一店で出勤）: その日は来店の通知
   assert.deepEqual(await kuniStaffOn(redis, Date.UTC(2026, 11, 2, 3)), ['asakura']); // JST 12/2
   assert.deepEqual(await kuniStaffOn(redis, Date.UTC(2026, 11, 3, 3)), ['hara']);
 });
+
+test('LINE当番: 担当の「確認しました」（確認待ち → 確認すると記録に時刻）', async () => {
+  const { addUnacked, getUnacked, ack, withAcks, ackIdOf, unackedCounts } = await import('./dispatch-line');
+  const store: Record<string, any> = {};
+  const redis: any = {
+    hget: async (k: string, f: string) => store[k]?.[f] ?? null,
+    hset: async (k: string, o: object) => { store[k] = { ...(store[k] ?? {}), ...o }; },
+    hgetall: async (k: string) => store[k] ?? null,
+    hmget: async (k: string, ...f: string[]) => Object.fromEntries(f.map(x => [x, store[k]?.[x] ?? null])),
+  };
+  const e = { t: 1000, staffId: 'hara', action: 'assign' as const, by: '石神', prevIndex: 0, lineName: '山田' };
+  const id = ackIdOf(e);
+  await addUnacked(redis, 'hara', { id, t: e.t, by: '石神', name: '山田' });
+  assert.equal((await getUnacked(redis, 'hara')).length, 1);
+  assert.deepEqual(await unackedCounts(redis), { hara: 1 });
+  assert.ok(!(await ack(redis, 'ito', id)));        // ほかの人は確認できない
+  assert.ok(await ack(redis, 'hara', id, 5000));
+  assert.equal((await getUnacked(redis, 'hara')).length, 0);
+  assert.equal((await withAcks(redis, [e]))[0].ackAt, 5000);
+});
