@@ -3,13 +3,13 @@ import { getRedis, getStaff, EXPO_TOKENS_KEY } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { deviceCheck } from '@/lib/dispatch-tokens';
-import { SORTERS, markSorterReady, advance, getRota, removePending, getPending, rotaState, setRota, undo } from '@/lib/dispatch-line';
+import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo } from '@/lib/dispatch-line';
 
 // LINE当番（2026-12-06〜。src/lib/dispatch-line.ts）
 //   GET ?date=YYYY-MM-DD … いまの担当・次の人・今日休みで飛ばす人・振り分け待ち（LINE の新規）・その日の記録（なしは今日）。営業のスマホか管理者
 //   POST { action: 'assign' | 'skip' | 'undo' | 'dismiss', staffId?, token?, pendingId?, to? }
 //     押せるのは管理者（暗証番号）・振り分け役（石神・基成・孝宏）・押せる人に選ばれた営業（どれも本人のスマホ）
-//     assign + pendingId: 振り分け待ちの LINE のお客様を回す（担当への通知はしない。2026-12-08〜）。to で当番の順以外の人も選べる（矢印は動かさない）
+//     assign + pendingId: 振り分け待ちの LINE のお客様を回す。to で当番の順以外の人も選べる（矢印は動かさない）
 //     dismiss + pendingId: 振り分け待ちから外す（いたずら・間違いなど）
 //   POST { action: 'config', order?, pressers?, index? } … 管理者だけ（順番・押せる人・矢印の位置）
 export async function GET(req: NextRequest) {
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     const who = await advance(redis, body.action, by, Date.now(), { ...(to ? { to } : {}), ...(line ? { line } : {}) });
     if (!who) return NextResponse.json({ error: '今日は全員お休みです' }, { status: 409 });
     if (line) await removePending(redis, line.id);
-    // 担当になった人には通知しない（2026-12-08 ユーザー指定「通知は当番だけ」＝振り分け役の石神 → 馬塚（基成）→ 孝宏 にだけ）
+    if (body.action === 'assign') await notifyLineAssignee(redis, who, by, line?.name);
     return NextResponse.json({ ...(await rotaState(redis)), done: { action: body.action, staffId: who } });
   }
   if (body.action === 'undo') {

@@ -135,7 +135,7 @@ export async function setRota(redis: Redis, patch: Partial<Rota>) {
   return next;
 }
 
-// 担当になった人のスマホに知らせる（2026-12-08〜 使っていない＝通知は振り分け役だけ。ユーザー指定）（来店通知とは別。応答ボタンなし。夜間・通知OFFでも送る＝人が押した時だけなので）
+// 担当になった人のスマホに知らせる（来店通知とは別。応答ボタンなし。夜間・通知OFFでも送る＝人が押した時だけなので）
 export async function notifyLineAssignee(redis: Redis, staffId: string, by: string, lineName?: string) {
   const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
   if (!token) return false;
