@@ -178,7 +178,6 @@ async function lineProfileName(uid: string): Promise<string> {
 }
 
 // 名前を取れなかった振り分け待ちの名前を取り直す（2026-12-08〜。トークンを直したあとなど）。1分に1回まで
-//   userId がない古い分は、そのお客様からメッセージなどが届いたときに userId を覚えて取り直す（rememberUserIds）
 export async function refreshPendingNames(redis: Redis) {
   const list = await getPending(redis);
   const todo = list.filter(p => p.name === FALLBACK_NAME && p.userId);
@@ -187,14 +186,12 @@ export async function refreshPendingNames(redis: Redis) {
   for (const p of todo) { const n = await lineProfileName(p.userId!); if (n !== FALLBACK_NAME) { p.name = n; changed = true; } }
   if (changed) await savePending(redis, list);
 }
-export async function rememberUserIds(redis: Redis, uids: string[]) {
+// 2026-12-08 ユーザー指定「この5件いったん消して」: userId を持っていない古い振り分け待ち（名前を取り直せない分）を1回だけ消す
+export async function dropOldPendingOnce(redis: Redis) {
+  if (!(await redis.set('dispatch:line_pending_cleanup_20261208', '1', { nx: true }))) return;
   const list = await getPending(redis);
-  let changed = false;
-  for (const uid of uids) {
-    const p = list.find(x => x.uid === uidHash(uid) && !x.userId);
-    if (p) { p.userId = uid; changed = true; if (p.name === FALLBACK_NAME) p.name = await lineProfileName(uid); }
-  }
-  if (changed) await savePending(redis, list);
+  const keep = list.filter(p => p.userId);
+  if (keep.length !== list.length) await savePending(redis, keep);
 }
 
 // 新しい友だちを振り分け待ちにして、振り分け役に知らせる。足した数を返す

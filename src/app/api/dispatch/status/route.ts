@@ -11,7 +11,7 @@ import { after } from 'next/server';
 import { WINDOW_MS, isQuietHours } from '@/lib/dispatch-config';
 import { getFastRules, closeSec } from '@/lib/dispatch-fast';
 import { canDecline } from '@/lib/dispatch-decline';
-import { lineSummary, remindLinePending } from '@/lib/dispatch-line';
+import { dropOldPendingOnce, lineSummary, remindLinePending } from '@/lib/dispatch-line';
 
 export async function GET(req: Request) {
   // 営業アプリは自分の staffId を付けて問い合わせる。当選者本人にだけお客様タイプを返す
@@ -34,7 +34,7 @@ export async function GET(req: Request) {
   // LINE当番（2026-12-07〜）: 今日の振り分け役と振り分け待ちの件数（名前は出さない）。見落とし対策の知らせ直しも
   //   名前は lineRota（`line` は問い合わせの内線に使っているので使わない。2026-12-07 同じ名前にして問い合わせの担当画面でアプリが落ちた）
   const lineRota = await lineSummary(redis, offToday).catch(() => null);
-  after(() => remindLinePending(redis).catch(() => {}));
+  after(() => dropOldPendingOnce(redis).then(() => remindLinePending(redis)).catch(() => {}));
   if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, kuniToday, leader, offToday, quiet, lineRota }, { headers: { 'Cache-Control': 'no-store' } });
 
   const rawConditions = (await redis.hgetall(CONDITIONS_KEY)) ?? {};
