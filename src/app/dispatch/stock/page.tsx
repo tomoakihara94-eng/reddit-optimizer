@@ -6,7 +6,7 @@
 //   リンク（?t=）は3時間で使えなくなる。期限切れなら「もう一度 QR を読んでください」
 //   デザイン: 夕日のショールームの写真（Midjourney、public/dispatch/stock-hero.webp）、暗い背景にオレンジ、
 //   文字は Zen Kaku Gothic New＋数字は Inter（layout.tsx）。2026-12-03 もう一段上の仕上げ（ユーザー指定）
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 type Car = {
@@ -161,7 +161,7 @@ function Stock() {
                 </p>
               </div>
             ) : null}
-            <SearchBar value={q} onChange={setQ} onSubmit={() => search(q)} compact={searched} />
+            <SearchBar value={q} onChange={setQ} onSubmit={() => search(q)} onVoice={search} compact={searched} />
           </div>
         </div>
       </section>
@@ -265,14 +265,66 @@ function SectionTitle({ en, ja }: { en: string; ja: string }) {
   );
 }
 
-function SearchBar({ value, onChange, onSubmit, compact }: { value: string; onChange: (v: string) => void; onSubmit: () => void; compact: boolean }) {
+// 音声で車種検索（2026-12-08〜。ユーザー指定「/voice を使いたい」）
+//   ブラウザの音声認識（Safari・Chrome）で聞き取り → /voice と同じ /api/voice-search で車名の正式表記にして検索（「エヌボックス」→ N-BOX）
+//   音声認識がないブラウザではマイクを出さない。車名を取れなかったときは聞き取った言葉のまま検索
+type Voice = 'off' | 'ready' | 'listening' | 'thinking';
+const noSubscribe = () => () => {};
+const hasSpeech = () => { const w = window as unknown as { webkitSpeechRecognition?: unknown; SpeechRecognition?: unknown }; return !!(w.webkitSpeechRecognition || w.SpeechRecognition); };
+function useVoiceSearch(onWord: (w: string) => void) {
+  const supported = useSyncExternalStore(noSubscribe, hasSpeech, () => false);
+  const [st, setState] = useState<Exclude<Voice, 'off'>>('ready');
+  const state: Voice = supported ? st : 'off';
+  const rec = useRef<{ stop: () => void } | null>(null);
+  const start = () => {
+    if (state === 'listening') { rec.current?.stop(); return; }
+    if (state !== 'ready') return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const r = new (w.webkitSpeechRecognition ?? w.SpeechRecognition)();
+    r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 1;
+    let heard = false;
+    r.onstart = () => setState('listening');
+    r.onend = () => { if (!heard) setState('ready'); };
+    r.onerror = () => setState('ready');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    r.onresult = async (e: any) => {
+      heard = true;
+      const said = String(e.results[0][0].transcript ?? '').trim();
+      setState('thinking');
+      let word = said.replace(/(は|って)?(ある|あります)?(か)?[？?。]*$/, '');
+      try {
+        const res = await fetch('/api/voice-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript: said }) });
+        const d = await res.json() as { model?: string | null };
+        if (d.model) word = d.model;
+      } catch { /* 聞き取った言葉のまま */ }
+      setState('ready');
+      if (word) onWord(word);
+    };
+    rec.current = r;
+    r.start();
+  };
+  return { state, start };
+}
+
+function SearchBar({ value, onChange, onSubmit, onVoice, compact }: { value: string; onChange: (v: string) => void; onSubmit: () => void; onVoice: (w: string) => void; compact: boolean }) {
+  const voice = useVoiceSearch(onVoice);
+  const listening = voice.state === 'listening';
   return (
     <form className={compact ? 'mt-0' : 'mt-6'} onSubmit={e => { e.preventDefault(); onSubmit(); }}>
-      {!compact ? <label htmlFor="q" className="mb-2 block text-[13px] font-medium text-white/75">見たい車種は？</label> : null}
+      {!compact ? <label htmlFor="q" className="mb-2 block text-[13px] font-medium text-white/75">見たい車種は？{voice.state !== 'off' ? '（🎤 で話して探せます）' : ''}</label> : null}
       <div className="group flex items-center gap-2 rounded-[20px] border border-white/20 bg-white/[0.14] p-1.5 pl-4 shadow-[0_20px_60px_-20px_rgba(0,0,0,.7),inset_0_1px_0_rgba(255,255,255,.18)] backdrop-blur-2xl transition focus-within:border-[#ffb347]/70 focus-within:bg-white/[0.18]">
         <IconSearch className="h-[18px] w-[18px] shrink-0 text-white/70" />
-        <input id="q" value={value} onChange={e => onChange(e.target.value)} enterKeyHint="search" placeholder="例：フリード、セレナ" autoComplete="off"
+        <input id="q" value={listening ? '' : value} onChange={e => onChange(e.target.value)} enterKeyHint="search"
+          placeholder={listening ? 'お話しください…' : voice.state === 'thinking' ? '聞き取っています…' : '例：フリード、セレナ'} autoComplete="off"
           className="min-w-0 flex-1 bg-transparent py-2.5 text-[17px] text-white placeholder-white/45 outline-none" />
+        {voice.state !== 'off' ? (
+          <button type="button" onClick={voice.start} aria-label={listening ? '音声入力をやめる' : '音声で探す'}
+            className={`relative grid h-[42px] w-[42px] shrink-0 place-items-center rounded-2xl transition active:scale-95 ${listening ? 'bg-[#ff3b30] text-white' : 'bg-white/[0.16] text-white'}`}>
+            {listening ? <span className="absolute inset-0 animate-ping rounded-2xl bg-[#ff3b30]/50" /> : null}
+            <IconMic className={`relative h-[20px] w-[20px] ${voice.state === 'thinking' ? 'animate-pulse' : ''}`} />
+          </button>
+        ) : null}
         <button type="submit" className="shrink-0 rounded-2xl bg-gradient-to-b from-[#ffa726] to-[#f08c00] px-5 py-2.5 text-[15px] font-bold text-white shadow-[0_8px_24px_-6px_rgba(240,140,0,.7),inset_0_1px_0_rgba(255,255,255,.35)] transition active:scale-95">
           検索
         </button>
@@ -541,6 +593,7 @@ function CountUp({ to, className }: { to: number; className?: string }) {
 type IP = { className?: string };
 const svgBase = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 function IconSearch({ className = 'h-[18px] w-[18px]' }: IP) { return <svg viewBox="0 0 24 24" className={className} {...svgBase}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>; }
+function IconMic({ className = 'h-[18px] w-[18px]' }: IP) { return <svg viewBox="0 0 24 24" className={className} {...svgBase}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>; }
 function IconPin({ className = 'h-[18px] w-[18px]' }: IP) { return <svg viewBox="0 0 24 24" className={className} {...svgBase}><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>; }
 function IconCamera({ className = 'h-[18px] w-[18px]' }: IP) { return <svg viewBox="0 0 24 24" className={className} {...svgBase}><path d="M4 8h3l2-2.5h6L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>; }
 function IconGauge({ className }: IP) { return <svg viewBox="0 0 24 24" className={className} {...svgBase}><path d="M4 17a8 8 0 1 1 16 0" /><path d="M12 17l4-5" /></svg>; }

@@ -296,3 +296,5 @@ npm test
 
 - `npx vercel --prod --yes`（1回目が CLI エラーになることが多い。再実行で成功する）
 - 公開後に `curl https://reddit-optimizer.vercel.app/api/dispatch/status` で確認
+
+- 2026-12-08: お客様向け在庫検索（/dispatch/stock）に 🎤 音声検索。ブラウザの音声認識 → `/api/voice-search`（/voice と同じ。Claude Haiku で車名を正式表記に）→ その車名で検索。音声認識がないブラウザではマイクを出さない。営業アプリの「🎤 在庫を探す」から `GET /stock-qr` のリンクで開ける
