@@ -35,6 +35,9 @@ export function mapOf(cell: string): Pick<Place, 'lat' | 'lng' | 'url'> {
   if (!src) return {};
   const lng = /!2d(-?\d+(?:\.\d+)?)/.exec(src)?.[1], lat = /!3d(-?\d+(?:\.\d+)?)/.exec(src)?.[1];
   if (lat && lng) return { lat: Number(lat), lng: Number(lng) };
+  // 短縮リンクの行き先「/maps/search/34.664404,+138.059650?…」（ピンの位置そのもの。2026-12-10 この形を読めず、お客様向けの在庫が150台に減っていた）
+  const search = /\/maps\/search\/(-?\d{1,2}\.\d+)(?:,|%2C)(?:\+|%20|\s)*(-?\d{1,3}\.\d+)/i.exec(src);
+  if (search) return { lat: Number(search[1]), lng: Number(search[2]) };
   const at = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(src); // https://www.google.com/maps/place/…/@34.66,138.06,17z
   if (at) return { lat: Number(at[1]), lng: Number(at[2]) };
   return /^https?:\/\//.test(src) && !/\/maps\/embed/.test(src) ? { url: src } : {};

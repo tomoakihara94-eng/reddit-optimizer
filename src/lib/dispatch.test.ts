@@ -734,6 +734,9 @@ test('展示場の地図: 緯度経度そのもの・ピンの位置（!3d!4d）
   assert.deepEqual(mapOf('（34.663679，138.059840）'.normalize('NFKC')), { lat: 34.663679, lng: 138.05984 });
   // 場所の URL: 「@」は地図の真ん中、「!3d!4d」がピン → ピンを使う
   assert.deepEqual(mapOf('https://www.google.com/maps/place/x/@34.6600,138.0500,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d34.663679!4d138.05984'), { lat: 34.663679, lng: 138.05984 });
+  // 短縮リンクの行き先が「/maps/search/緯度,+経度」の形（2026-12-10）
+  assert.deepEqual(mapOf('https://www.google.com/maps/search/34.664404,+138.059650?entry=tts&g_ep=abc'), { lat: 34.664404, lng: 138.05965 });
+  assert.deepEqual(mapOf('https://www.google.com/maps/search/34.664404%2C%20138.059650'), { lat: 34.664404, lng: 138.05965 });
 });
 
 test('営業成績: 名前の突き合わせ（受付用の名前・名字・下の名前）と着地予想（公休を除いた出勤日）', async () => {
