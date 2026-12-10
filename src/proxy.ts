@@ -9,7 +9,10 @@ export function proxy(req: NextRequest) {
     pathname === '/login' ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/dispatch') ||
-    pathname.startsWith('/api/dispatch')
+    pathname.startsWith('/api/dispatch') ||
+    // 性格診断は X で公開する（2026-12-10 ユーザー指定）。キャラクターの絵も
+    pathname.startsWith('/personality') ||
+    pathname.startsWith('/characters/')
   ) {
     return NextResponse.next();
   }
