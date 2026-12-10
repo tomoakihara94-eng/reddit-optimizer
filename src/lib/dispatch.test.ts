@@ -822,6 +822,30 @@ test('LINE の Webhook: 新規は友だち追加だけ（ブロック解除・�
   assert.ok(verifyLineSignature(body, sig, 'secret'));
   assert.ok(!verifyLineSignature(body, sig, 'other'));
   assert.ok(!verifyLineSignature(body, null, 'secret'));
+
+  // 2026-12-10〜: 友だち追加では覚えるだけ、はじめてのメッセージで振り分け待ち。前からの友だちのメッセージは通知しない
+  const { messageSenderIds, rememberNewFriends, handleFriendMessages, getPending } = await import('./dispatch-line');
+  assert.deepEqual(messageSenderIds([
+    { type: 'message', source: { type: 'user', userId: 'U1' } }, { type: 'message', source: { type: 'user', userId: 'U1' } },
+    { type: 'message', source: { type: 'group', userId: 'U9' } }, { type: 'follow', source: { userId: 'U2' } },
+  ]), ['U1']);
+  const sets: Record<string, Set<string>> = {}; const kv: Record<string, any> = {};
+  const set = (k: string) => (sets[k] ??= new Set());
+  const redis: any = {
+    sadd: async (k: string, v: string) => (set(k).has(v) ? 0 : (set(k).add(v), 1)),
+    srem: async (k: string, v: string) => (set(k).delete(v) ? 1 : 0),
+    sismember: async (k: string, v: string) => (set(k).has(v) ? 1 : 0),
+    get: async (k: string) => kv[k] ?? null, set: async (k: string, v: any) => { kv[k] = v; return 'OK'; },
+    hget: async () => null, hgetall: async () => ({}), exists: async () => 0, smembers: async () => [],
+  };
+  await rememberNewFriends(redis, ['U1']);
+  assert.equal((await getPending(redis)).length, 0);                 // 友だち追加だけでは出ない
+  assert.equal(await handleFriendMessages(redis, ['U7']), 0);         // 前からの友だち → 出ない
+  assert.equal(await handleFriendMessages(redis, ['U1']), 1);         // はじめてのメッセージ → 振り分け待ち
+  assert.equal(await handleFriendMessages(redis, ['U1']), 0);         // 2通目からは出ない
+  assert.equal((await getPending(redis)).length, 1);
+  await rememberNewFriends(redis, ['U1']);                            // 一度通知した人が追加し直しても覚えない
+  assert.equal(await handleFriendMessages(redis, ['U1']), 0);
 });
 
 test('LINE当番: 振り分け役は石神→基成→孝宏、ほかの人を選んだら矢印は動かさない', async () => {

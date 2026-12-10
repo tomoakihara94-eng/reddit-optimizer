@@ -17,6 +17,7 @@ export const logKey = (date: string) => `dispatch:line_log:${date}`; // リス�
 const LOG_TTL = 366 * 86400; // 1年（2026-12-07 ユーザー指定）
 export const LINE_PENDING_KEY = 'dispatch:line_pending'; // JSON: Pending[]（振り分け待ち）
 const LINE_SEEN_KEY = 'dispatch:line_seen';               // セット: 一度通知したお客様（LINE の userId のハッシュ）
+const LINE_FRIENDS_KEY = 'dispatch:line_friends';         // セット: 友だち追加したが、まだメッセージを送っていないお客様（ハッシュ。2026-12-10〜）
 // 振り分け役（2026-12-07 ユーザー指定）: 石神 → 休みなら基成 → 2人とも休みなら孝宏
 export const SORTERS = ['ishigami', 'motonari', 'takahiro'];
 // 振り分け役への通知は、振り分け役がポップアップの出るアプリ（1.1.89〜）にするまで止める（2026-12-07 ユーザー指定「石神さんが更新するまで通知を止めて」）
@@ -153,8 +154,9 @@ export async function notifyLineAssignee(redis: Redis, staffId: string, by: stri
 }
 
 // ─── LINE 公式アカウント（Messaging API）からの通知（2026-12-07〜） ───
-//   新規 ＝ 友だち追加（follow）のときだけ。ブロック解除（isUnblocked）は前からのお客様なので除く。
-//   メッセージ（message）だけでは新規にしない → 以前からの友だち（1年前に追加した人など）が送ってきても通知しない（ユーザー指定）
+//   新規 ＝ 友だち追加（follow）したお客様が、はじめてメッセージを送ってきたとき（2026-12-10〜 ユーザー指定「文章を送ったら反応」）
+//     友だち追加の時点では覚えるだけ（LINE_FRIENDS_KEY）。ブロック解除（isUnblocked）は前からのお客様なので覚えない
+//     友だち追加を見ていないお客様（この仕組みの前からの友だち）のメッセージは通知しない（ユーザー指定）
 //   同じお客様は二度と通知しない（userId のハッシュを覚える。userId そのものは保存しない）
 export function verifyLineSignature(body: string, signature: string | null, secret: string): boolean {
   if (!signature) return false;
@@ -164,9 +166,29 @@ export function verifyLineSignature(body: string, signature: string | null, secr
 }
 const uidHash = (uid: string) => createHash('sha256').update(`line:${uid}`).digest('base64url').slice(0, 24);
 
-type LineEvent = { type: string; source?: { userId?: string }; follow?: { isUnblocked?: boolean }; timestamp?: number };
+type LineEvent = { type: string; source?: { userId?: string; type?: string }; follow?: { isUnblocked?: boolean }; message?: { type?: string }; timestamp?: number };
 export function newFriendIds(events: LineEvent[]): string[] {
   return events.filter(e => e.type === 'follow' && !e.follow?.isUnblocked && e.source?.userId).map(e => e.source!.userId!);
+}
+// メッセージを送ってきたお客様（1対1のトークだけ。グループは除く）
+export function messageSenderIds(events: LineEvent[]): string[] {
+  return [...new Set(events.filter(e => e.type === 'message' && e.source?.userId && (e.source.type ?? 'user') === 'user').map(e => e.source!.userId!))];
+}
+
+// 友だち追加 → 覚えるだけ（まだ通知しない）。もう通知したお客様は覚えない
+export async function rememberNewFriends(redis: Redis, uids: string[]) {
+  for (const uid of uids) {
+    const h = uidHash(uid);
+    if (await redis.sismember(LINE_SEEN_KEY, h)) continue;
+    await redis.sadd(LINE_FRIENDS_KEY, h);
+  }
+}
+
+// メッセージ → 友だち追加を覚えているお客様のはじめてのメッセージなら、振り分け待ちにして振り分け役に通知
+export async function handleFriendMessages(redis: Redis, uids: string[], now = Date.now()): Promise<number> {
+  const first: string[] = [];
+  for (const uid of uids) if (await redis.srem(LINE_FRIENDS_KEY, uidHash(uid))) first.push(uid);
+  return first.length ? handleNewFriends(redis, first, now) : 0;
 }
 
 async function lineProfileName(uid: string): Promise<string> {
