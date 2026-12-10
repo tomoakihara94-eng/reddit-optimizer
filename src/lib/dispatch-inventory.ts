@@ -95,3 +95,13 @@ export async function findCars(redis: Redis, no: string): Promise<Car[]> {
   const cars = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Car[];
   return cars.map(c => ({ ...c, gooUrl: gooUrlOf(c) }));
 }
+
+// 車台番号の下4桁で探す（2026-12-10〜 ユーザー指定）。全部の車から、車台番号（記号を除く）の末尾が合う車
+export async function findCarsByChassis(redis: Redis, tail: string): Promise<Car[]> {
+  const t = normalizeNo(tail).replace(/[^0-9A-Z]/g, '');
+  if (!t) return [];
+  const inv = ((await redis.hgetall(INVENTORY_KEY)) ?? {}) as Record<string, unknown>;
+  return Object.values(inv).flatMap(v => (typeof v === 'string' ? JSON.parse(v) : v) as Car[])
+    .filter(c => normalizeNo(c.chassis ?? '').replace(/[^0-9A-Z]/g, '').endsWith(t))
+    .map(c => ({ ...c, gooUrl: gooUrlOf(c) }));
+}

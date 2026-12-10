@@ -298,3 +298,6 @@ npm test
 - 公開後に `curl https://reddit-optimizer.vercel.app/api/dispatch/status` で確認
 
 - 2026-12-08: お客様向け在庫検索（/dispatch/stock）に 🎤 音声検索。ブラウザの音声認識 → `/api/voice-search`（/voice と同じ。Claude Haiku で車名を正式表記に）→ その車名で検索。音声認識がないブラウザではマイクを出さない。営業アプリの「🎤 在庫を探す」から `GET /stock-qr` のリンクで開ける
+
+- 2026-12-10: 車両検索で車台番号の下4桁でも探せる（`GET /inventory?chassis=1234`。全車の車台番号（記号を除く）の末尾で探す）
+- 2026-12-10: 展示場の地図の短縮リンクの行き先「/maps/search/緯度,+経度」を読めるように（読めず、お客様向け在庫が地図のある一部の展示場の150台だけになっていた）

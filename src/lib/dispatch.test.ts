@@ -600,6 +600,14 @@ test('在庫 CSV: 管理用番号の左の「07-12」でまとめ、仕入れの
   assert.equal(gooUrlOf({ stockId: '0600173A30261117W047', listed: '掲載' }), 'https://www.goo-net.com/usedcar/spread/goo/15/700060017330261117047.html');
   assert.equal(gooUrlOf({ stockId: '0600173A30261117W047', listed: '非掲載' }), undefined);
   assert.equal((await findCars(redis, 'OLD-1')).length, 0); // 取り込むたびに全部入れ替え
+
+  // 車台番号の下4桁で探す（2026-12-10〜）
+  const { findCarsByChassis } = await import('./dispatch-inventory');
+  redis.hgetall = async (k: string) => store[k] ?? null;
+  store['dispatch:inventory'] = { '07-12': JSON.stringify([{ ...p.cars[0], chassis: 'S510P-0381234' }, { ...p.cars[1], chassis: 'S510P-0389999' }]) };
+  assert.deepEqual((await findCarsByChassis(redis, '1234')).map(c => c.stockId), ['A1']);
+  assert.deepEqual((await findCarsByChassis(redis, '１２３４')).map(c => c.stockId), ['A1']); // 全角でも
+  assert.equal((await findCarsByChassis(redis, '0000')).length, 0);
 });
 
 test('受付で予約あり・担当がわからない → 全員への通知の文言', async () => {
