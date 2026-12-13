@@ -848,6 +848,15 @@ test('LINE の Webhook: 新規は友だち追加だけ（ブロック解除・�
   assert.equal(await handleFriendMessages(redis, ['U1']), 0);
 });
 
+test('LINE当番: 手の「回す」は、振り分け待ちがあればいちばん古いお客様を回したことにする', async () => {
+  const { pendingForAssign } = await import('./dispatch-line');
+  const list = [{ id: 'b', t: 200, name: '新しい', uid: 'x' }, { id: 'a', t: 100, name: '古い', uid: 'y' }];
+  assert.equal(pendingForAssign(list)?.id, 'a');
+  assert.equal(pendingForAssign(list, 'b')?.id, 'b');
+  assert.equal(pendingForAssign(list, 'zz'), undefined);
+  assert.equal(pendingForAssign([]), undefined);
+});
+
 test('LINE当番: 振り分け役は石神→基成→孝宏、ほかの人を選んだら矢印は動かさない', async () => {
   const { sorterOf, advance, getRota } = await import('./dispatch-line');
   assert.equal(sorterOf(new Set()), 'ishigami');

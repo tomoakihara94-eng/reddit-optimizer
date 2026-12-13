@@ -3,13 +3,14 @@ import { getRedis, getStaff, EXPO_TOKENS_KEY } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
 import { isRegisteredDevice } from '@/lib/dispatch-photo';
 import { deviceCheck } from '@/lib/dispatch-tokens';
-import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo, ack, refreshPendingNames, addUnacked, getUnacked, ackIdOf } from '@/lib/dispatch-line';
+import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removePending, getPending, rotaState, setRota, undo, ack, refreshPendingNames, pendingForAssign, addUnacked, getUnacked, ackIdOf } from '@/lib/dispatch-line';
 
 // LINE当番（2026-12-06〜。src/lib/dispatch-line.ts）
 //   GET ?date=YYYY-MM-DD … いまの担当・次の人・今日休みで飛ばす人・振り分け待ち（LINE の新規）・その日の記録（なしは今日）。営業のスマホか管理者
 //   POST { action: 'assign' | 'skip' | 'undo' | 'dismiss', staffId?, token?, pendingId?, to? }
 //     押せるのは管理者（暗証番号）・振り分け役（石神・基成・孝宏）・押せる人に選ばれた営業（どれも本人のスマホ）
 //     assign + pendingId: 振り分け待ちの LINE のお客様を回す。to で当番の順以外の人も選べる（矢印は動かさない）
+//     assign で pendingId なし（手の「LINEの新規が来た！」）は、振り分け待ちがあればいちばん古いお客様を回したことにする
 //     dismiss + pendingId: 振り分け待ちから外す（いたずら・間違いなど）
 //   POST { action: 'ack', id, staffId, token } … 担当本人が「確認しました」（本人のスマホだけ。2026-12-08〜）
 //   GET はスマホの持ち主の「確認待ち」（myUnacked）も返す
@@ -68,7 +69,8 @@ export async function POST(req: NextRequest) {
   }
   if (body.action === 'assign' || body.action === 'skip') {
     const to = body.to && staff.some(x => x.id === body.to) ? body.to : undefined;
-    const line = body.action === 'assign' && body.pendingId ? (await getPending(redis)).find(p => p.id === body.pendingId) : undefined;
+    // 手の「LINEの新規が来た！」（pendingId なし）でも、振り分け待ちがあればいちばん古いお客様を回したことにする（2026-12-13〜）
+    const line = body.action === 'assign' ? pendingForAssign(await getPending(redis), body.pendingId) : undefined;
     if (body.pendingId && body.action === 'assign' && !line) return NextResponse.json({ error: 'もう振り分け済みです' }, { status: 409 });
     const who = await advance(redis, body.action, by, Date.now(), { ...(to ? { to } : {}), ...(line ? { line } : {}) });
     if (!who) return NextResponse.json({ error: '今日は全員お休みです' }, { status: 409 });

@@ -84,6 +84,13 @@ export async function rotaState(redis: Redis, now = Date.now(), date?: string) {
 // 振り分け役（休みでない最初の人）
 export const sorterOf = (off: Set<string>) => SORTERS.find(id => !off.has(id)) ?? null;
 
+// 「回す」で使う振り分け待ち。pendingId があればその人、なければいちばん古い人（2026-12-10〜 ユーザー指定。
+//   手の「LINEの新規が来た！」で回したのに振り分け待ちが残り、1時間後の知らせ直しが振り分け役に届いていた）。なければ undefined
+export function pendingForAssign(list: Pending[], pendingId?: string): Pending | undefined {
+  if (pendingId) return list.find(p => p.id === pendingId);
+  return [...list].sort((a, b) => a.t - b.t)[0];
+}
+
 export async function getPending(redis: Redis): Promise<Pending[]> {
   const raw = await redis.get(LINE_PENDING_KEY);
   return raw ? ((typeof raw === 'string' ? JSON.parse(raw) : raw) as Pending[]) : [];
