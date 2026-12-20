@@ -848,6 +848,39 @@ test('LINE の Webhook: 新規は友だち追加だけ（ブロック解除・�
   assert.equal(await handleFriendMessages(redis, ['U1']), 0);
 });
 
+test('LINE: 夜間（19:00〜翌8:15）は通知を送らず、朝いちばんにまとめて1回だけ', async () => {
+  const { notifyLineAssignee, lineMorningCall } = await import('./dispatch-line');
+  const jst = (d: string) => Date.parse(`${d}+09:00`);
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { calls.push(String(init?.body ?? '')); return new Response('{}'); }) as typeof fetch;
+  try {
+    const kv: Record<string, any> = {
+      'dispatch:line_pending': JSON.stringify([{ id: 'n1', t: jst('2026-12-19T22:00:00'), name: '夜の人', uid: 'h' }, { id: 'd1', t: jst('2026-12-19T15:00:00'), name: '昼の人', uid: 'h2' }]),
+      'dispatch:line_sorter_ready': '1',
+    };
+    const hash: Record<string, Record<string, any>> = {
+      'dispatch:expo_tokens': { ishigami: 'T1', kondo: 'T2' },
+      'dispatch:line_unacked': { kondo: JSON.stringify([{ id: 'a', t: jst('2026-12-19T21:00:00'), by: '石神' }]) },
+    };
+    const redis: any = {
+      get: async (k: string) => kv[k] ?? null,
+      set: async (k: string, v: any, o?: { nx?: boolean }) => { if (o?.nx && k in kv) return null; kv[k] = v; return 'OK'; },
+      hget: async (k: string, f: string) => hash[k]?.[f] ?? null,
+      hgetall: async (k: string) => hash[k] ?? null,
+      smembers: async () => [], exists: async () => 0, sismember: async () => 0,
+    };
+    assert.equal(await notifyLineAssignee(redis, 'kondo', '石神', 'A', jst('2026-12-19T21:00:00')), false); // 夜は送らない
+    await lineMorningCall(redis, jst('2026-12-20T07:00:00'));   // まだ夜
+    assert.equal(calls.length, 0);
+    await lineMorningCall(redis, jst('2026-12-20T08:20:00'));   // 明けて最初
+    assert.equal(calls.length, 2);                               // 振り分け役（夜の1件だけ）と担当
+    assert.ok(calls[0].includes('1件') && calls[0].includes('夜の人') && !calls[0].includes('昼の人'));
+    await lineMorningCall(redis, jst('2026-12-20T09:00:00'));   // 1日1回
+    assert.equal(calls.length, 2);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 test('LINE当番: 手の「回す」は、振り分け待ちがあればいちばん古いお客様を回したことにする', async () => {
   const { pendingForAssign } = await import('./dispatch-line');
   const list = [{ id: 'b', t: 200, name: '新しい', uid: 'x' }, { id: 'a', t: 100, name: '古い', uid: 'y' }];

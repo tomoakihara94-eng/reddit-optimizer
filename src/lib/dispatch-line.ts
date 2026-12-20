@@ -2,6 +2,7 @@ import type { Redis } from '@upstash/redis';
 import { EXPO_TOKENS_KEY, getStaff } from './dispatch-redis';
 import { offStaffOn } from './dispatch-offdays';
 import { jstDate } from './dispatch-result';
+import { isQuietHours } from './dispatch-config';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 
 // LINE当番（2026-12-06〜。ユーザー指定）。お店の LINE 公式アカウントに新規の通知が来たら、紙の円盤（くるくる回す当番表）の
@@ -145,8 +146,10 @@ export async function setRota(redis: Redis, patch: Partial<Rota>) {
   return next;
 }
 
-// 担当になった人のスマホに知らせる（来店通知とは別。応答ボタンなし。夜間・通知OFFでも送る＝人が押した時だけなので）
-export async function notifyLineAssignee(redis: Redis, staffId: string, by: string, lineName?: string) {
+// 担当になった人のスマホに知らせる（来店通知とは別。応答ボタンなし。通知OFFでも送る＝人が押した時だけなので）
+//   夜間（19:00〜翌8:15）は送らない（2026-12-20 ユーザー指定「来店通知と同じく」）。朝いちばんにまとめて知らせる（lineMorningCall）
+export async function notifyLineAssignee(redis: Redis, staffId: string, by: string, lineName?: string, now = Date.now()) {
+  if (isQuietHours(now)) return false;
   const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
   if (!token) return false;
   const res = await fetch('https://exp.host/--/api/v2/push/send', {
@@ -240,7 +243,9 @@ export async function handleNewFriends(redis: Redis, uids: string[], now = Date.
   return added;
 }
 
-async function pushTo(redis: Redis, staffId: string, title: string, body: string) {
+// 振り分け役への通知。夜間（19:00〜翌8:15）は送らない（2026-12-20 ユーザー指定）。振り分け待ちには入るので、朝いちばんに知らせる
+async function pushTo(redis: Redis, staffId: string, title: string, body: string, now = Date.now()) {
+  if (isQuietHours(now)) return false;
   const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
   if (!token) return false;
   const res = await fetch('https://exp.host/--/api/v2/push/send', {
@@ -261,12 +266,43 @@ export async function remindLinePending(redis: Redis, now = Date.now()) {
   const off = new Set(await offStaffOn(redis, now));
   const sorter = sorterOf(off);
   if (!sorter || !(await sorterReady(redis))) return;
+  if (isQuietHours(now)) return; // 夜間は知らせ直さない
   for (const p of pending) {
+    if (isQuietHours(p.t)) continue; // 夜間に来た分は朝のまとめ（lineMorningCall）で知らせる
     for (const m of REMIND_AT_MIN) {
       if (now - p.t < m * 60_000) continue;
       if (!(await redis.set(`dispatch:line_remind:${p.id}:${m}`, '1', { nx: true, ex: 2 * 86400 }))) continue;
       await pushTo(redis, sorter, `💬 まだ振り分けていません：${p.name} 様`, `LINE の新規から${m >= 60 ? `${m / 60}時間` : `${m}分`}たちました。アプリの LINE当番で担当を決めてください`);
     }
+  }
+}
+
+// 朝いちばんのまとめ（2026-12-20〜）。夜間（19:00〜翌8:15）は LINE の通知を送らないので、明けて最初の /status で1日1回だけ
+//   振り分け役: 夜の間に来た振り分け待ちの件数 ／ 担当: 夜の間に担当になって、まだ「確認しました」を押していない件数
+export async function lineMorningCall(redis: Redis, now = Date.now()) {
+  if (isQuietHours(now)) return;
+  if (!(await redis.set(`dispatch:line_morning:${jstDate(now)}`, '1', { nx: true, ex: 2 * 86400 }))) return;
+  const since = now - 16 * 3600_000; // ゆうべ 19:00 より前は含めない（日中の分は知らせ直しが済んでいる）
+  const night = (t: number) => t >= since && isQuietHours(t);
+  const pending = (await getPending(redis)).filter(p => night(p.t));
+  if (pending.length) {
+    const sorter = sorterOf(new Set(await offStaffOn(redis, now)));
+    if (sorter && (await sorterReady(redis))) {
+      await pushTo(redis, sorter, `💬 夜の間に LINE の新規が ${pending.length}件`, `${pending.slice(0, 3).map(p => `${p.name} 様`).join('・')}${pending.length > 3 ? ' ほか' : ''}。アプリの LINE当番で振り分けてください`, now);
+    }
+  }
+  const unacked = ((await redis.hgetall(LINE_UNACKED_KEY)) ?? {}) as Record<string, unknown>;
+  for (const [staffId, raw] of Object.entries(unacked)) {
+    const list = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Ack[];
+    const n = list.filter(a => night(a.t)).length;
+    if (!n) continue;
+    const token = await redis.hget<string>(EXPO_TOKENS_KEY, staffId);
+    if (!token) continue;
+    await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify([{ to: token, sound: LINE_SOUND, channelId: 'dispatch_visit', priority: 'high', interruptionLevel: 'time-sensitive', ttl: 3600,
+        title: `💬 夜の間に LINE の担当になりました（${n}件）`, body: 'アプリを開いて「確認しました」を押してください', data: { kind: 'line', staffId } }]),
+    }).catch(() => null);
   }
 }
 
