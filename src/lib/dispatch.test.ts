@@ -939,3 +939,13 @@ test('LINE当番: 担当の「確認しました」（確認待ち → 確認す
   assert.equal((await getUnacked(redis, 'hara')).length, 0);
   assert.equal((await withAcks(redis, [e]))[0].ackAt, 5000);
 });
+
+test('実況の口調の ON/OFF: 初期値は実況なし、知らない口調は捨てる', async () => {
+  const { getCommentaryStyles, setCommentaryStyles } = await import('./dispatch-commentary');
+  const kv: Record<string, any> = {};
+  const redis: any = { get: async (k: string) => kv[k] ?? null, set: async (k: string, v: any) => { kv[k] = v; return 'OK'; } };
+  assert.deepEqual(await getCommentaryStyles(redis), []);
+  assert.deepEqual(await setCommentaryStyles(redis, ['soccer', 'kansai', 'xxx']), ['kansai', 'soccer']);
+  assert.deepEqual(await getCommentaryStyles(redis), ['kansai', 'soccer']);
+  assert.deepEqual(await setCommentaryStyles(redis, 'bad'), []);
+});
