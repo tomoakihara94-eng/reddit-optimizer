@@ -1042,3 +1042,39 @@ test('店舗ごとのデータ分離: Redis は getRedis() を通してだけ使
   }
   assert.deepEqual(bad, []);
 });
+
+test('②ログイン: 本部が店舗を作って招待コード → 端末が参加して鍵をもらう。期限切れ・知らないコードは不可', async () => {
+  const { createTenant, issueInvite, joinWithCode, listTenants } = await import('./dispatch-platform');
+  const { redis, kv } = memoryRedis();
+  await assert.rejects(createTenant(redis, 'matsushita', '松下'));        // 松下は作り直せない
+  await assert.rejects(createTenant(redis, 'Bad Id', 'x'));
+  await createTenant(redis, 'shop-a', 'A自動車 本店', 1000);
+  await assert.rejects(createTenant(redis, 'shop-a', '二重'));
+  assert.deepEqual((await listTenants(redis)).map(t => t.id), ['shop-a']);
+  const inv = await issueInvite(redis, 'shop-a', 14, 1000);
+  assert.match(inv.code, /^[A-HJ-NP-Z2-9]{8}$/);
+  const j = await joinWithCode(redis, inv.code.toLowerCase().replace(/(.{4})/, '$1-'), 2000); // 小文字・ハイフン入りでも
+  assert.equal(j?.tenant, 'shop-a');
+  assert.equal(kv.get('platform:tenant_tokens')[j!.token], 'shop-a');
+  assert.equal(await joinWithCode(redis, inv.code, 1000 + 15 * 86400_000), null);   // 期限切れ
+  assert.equal(await joinWithCode(redis, 'ZZZZZZZZ', 2000), null);
+});
+
+test('②ログイン: 知らない鍵は松下に回さずエラー。ほかの店舗には松下の名簿・名前が出ない', async () => {
+  const { lazyTenantRedis, scopedRedis } = await import('./dispatch-tenant');
+  const { getStaff } = await import('./dispatch-redis');
+  const { getLabels } = await import('./dispatch-labels');
+  const { redis } = memoryRedis();
+  const broken = lazyTenantRedis(redis, async () => { throw new Error('unknown tenant token'); });
+  await assert.rejects(broken.get('dispatch:event'));
+  const A = scopedRedis(redis, 'shop-a'), M = scopedRedis(redis, 'matsushita');
+  assert.deepEqual(await getStaff(A), []);                                 // A店は最初は誰もいない
+  assert.ok((await getStaff(M)).some(s => s.id === 'ishigami'));          // 松下は今の名簿
+  const la = await getLabels(A), lm = await getLabels(M);
+  assert.deepEqual(la.visitDispatchers, ['差配者']);
+  assert.ok(lm.visitDispatchers.includes('平賀') && !la.phoneReceivers.includes('内海'));
+  const lazyA = lazyTenantRedis(redis, async () => 'shop-a');
+  await lazyA.set('dispatch:event', 'x');
+  assert.equal(await A.get('dispatch:event'), 'x');
+  assert.equal(await M.get('dispatch:event'), null);
+});

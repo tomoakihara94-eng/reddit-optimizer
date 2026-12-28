@@ -10,6 +10,7 @@ export function proxy(req: NextRequest) {
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/dispatch') ||
     pathname.startsWith('/api/dispatch') ||
+    pathname.startsWith('/api/platform') || // 本部の API（X-Platform-Key で守る。2026-12-29〜）
     // 性格診断は X で公開する（2026-12-10 ユーザー指定）。キャラクターの絵も
     pathname.startsWith('/personality') ||
     pathname.startsWith('/characters/')

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   if (await redis.get(photoKey(eventId))) return NextResponse.json({ error: 'already uploaded' }, { status: 409 });
   const body = await req.arrayBuffer();
   if (body.byteLength === 0 || body.byteLength > PHOTO_MAX_BYTES) return NextResponse.json({ error: 'bad size' }, { status: 400 });
-  await put(photoPath(eventId), Buffer.from(body), {
+  await put(await photoPath(eventId), Buffer.from(body), {
     access: 'private', contentType: 'image/jpeg', addRandomSuffix: false, allowOverwrite: false, ttlDays: 1,
   });
   await redis.set(photoKey(eventId), '1', { ex: PHOTO_KEEP_SEC }); // 見られるのは1時間だけ
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   if (!(await redis.get(photoKey(eventId)))) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  const r = await get(photoPath(eventId), { access: 'private' }).catch(() => null);
+  const r = await get(await photoPath(eventId), { access: 'private' }).catch(() => null);
   if (!r) return NextResponse.json({ error: 'not found' }, { status: 404 });
   return new Response(r.stream, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store' } });
 }
@@ -47,7 +47,7 @@ export async function DELETE(req: NextRequest) {
   const targets: { url: string; pathname: string }[] = [];
   let cursor: string | undefined;
   do {
-    const page = await list({ prefix: photosPrefix(), cursor, limit: 1000 });
+    const page = await list({ prefix: await photosPrefix(), cursor, limit: 1000 });
     for (const b of page.blobs) if (jstDate(new Date(b.uploadedAt).getTime()) === date) targets.push({ url: b.url, pathname: b.pathname });
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);

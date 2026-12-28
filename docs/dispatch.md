@@ -307,3 +307,4 @@ npm test
 - 2026-12-20: LINE の通知（振り分け役・担当・知らせ直し）も夜間（19:00〜翌8:15）は送らない（ユーザー指定）。振り分け待ち・確認待ちには入る。明けて最初の /status で1日1回、夜の間の分をまとめて知らせる（lineMorningCall）
 - 2026-12-26: 計算結果の実況の口調の ON/OFF（`GET/POST /commentary`、`dispatch:commentary_styles`）。初期値は実況なし（ユーザー指定）。アプリは ON の口調から回ごとに選ぶ
 - 2026-12-29: 複数店舗（テナント）対応 ①データ分離の土台（src/lib/dispatch-tenant.ts。設計メモ https://claude.ai/artifact/7jAFVUv9p7XrLKkkVDVBV1）。getRedis() は通信ごとの店舗（runWithTenant）のデータだけに触れる。松下モータース（matsushita）は今のキーのまま、ほかの店舗はキーの先頭に `t:<店舗コード>:`、受付の写真は `t/<店舗コード>/photos/`。キーを取らないコマンド（keys・scan など）は店舗の Redis では使えない。今はまだ全部の通信が matsushita（②ログインで端末から決める）
+- 2026-12-29: 複数店舗対応 ②ログイン（サーバー側）: 通信の X-Tenant-Token（店舗に参加した端末の鍵、platform:tenant_tokens）で店舗を決める。鍵のない通信は松下（今の端末・LINE・表計算）、知らない鍵はエラー（松下に回さない）。本部 API（/api/platform/tenants・/invites、X-Platform-Key = 環境変数 PLATFORM_KEY 16文字以上）で店舗の作成と招待コード（8文字、初期14日）。参加は POST /join {code}。ほかの店舗には松下の名簿（STAFF）・実績の初期値・受付用の名前・差配者名称の初期値を出さない

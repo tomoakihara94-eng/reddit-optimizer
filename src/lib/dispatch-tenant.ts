@@ -12,6 +12,12 @@ const LEGACY_TENANTS = new Set([DEFAULT_TENANT]); // 先頭なしの今のキー
 
 const store = new AsyncLocalStorage<string>();
 
+export const TENANT_HEADER = 'x-tenant-token';                // 店舗に参加した端末が毎回付ける鍵
+export const TENANT_TOKENS_KEY = 'platform:tenant_tokens';    // ハッシュ: 鍵 → 店舗コード（店舗をまたぐ本部のデータ。先頭なし）
+
+// runWithTenant で決めた店舗（なければ null）
+export const fixedTenant = (): string | null => store.getStore() ?? null;
+
 export const isTenantId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{1,31}$/.test(id);
 
 export function currentTenant(): string {
@@ -21,6 +27,15 @@ export function currentTenant(): string {
 export function runWithTenant<T>(tenant: string, fn: () => T): T {
   if (!isTenantId(tenant)) throw new Error(`invalid tenant: ${String(tenant)}`);
   return store.run(tenant, fn);
+}
+
+export const isLegacyTenant = (tenant: string) => LEGACY_TENANTS.has(tenant);
+
+// その Redis がどの店舗のものか（getRedis() のものは通信から、scopedRedis のものは作ったときの店舗、それ以外は松下）
+export const TENANT_OF = Symbol('tenantOf');
+export async function tenantOf(redis: unknown): Promise<string> {
+  const f = (redis as { [TENANT_OF]?: () => Promise<string> } | null)?.[TENANT_OF];
+  return typeof f === 'function' ? f() : DEFAULT_TENANT;
 }
 
 export function keyFor(tenant: string, key: string): string {
@@ -44,12 +59,29 @@ export function scopedRedis(base: Redis, tenant: string): Redis {
   if (LEGACY_TENANTS.has(tenant)) return base;
   return new Proxy(base, {
     get(target, prop, receiver) {
+      if (prop === TENANT_OF) return async () => tenant;
       const v = Reflect.get(target, prop, receiver);
       if (typeof prop !== 'string' || typeof v !== 'function') return v;
       if (KEY_FIRST.has(prop)) return (key: string, ...rest: unknown[]) => (v as (...a: unknown[]) => unknown).call(target, keyFor(tenant, key), ...rest);
       if (ALL_KEYS.has(prop)) return (...keys: string[]) => (v as (...a: unknown[]) => unknown).call(target, ...keys.map(k => keyFor(tenant, k)));
       // 店舗をまたぐおそれのあるコマンド（keys・scan・pipeline・eval など）は使わせない
       return () => { throw new Error(`redis.${prop} は店舗ごとのデータでは使えません`); };
+    },
+  });
+}
+
+// 通信ごとに店舗を決める Redis（getRedis() が返す）。コマンドのたびに resolve() で店舗を決めてから、その店舗のキーに触れる
+export function lazyTenantRedis(base: Redis, resolve: () => Promise<string>): Redis {
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === TENANT_OF) return resolve;
+      const v = Reflect.get(target, prop, receiver);
+      if (typeof prop !== 'string' || typeof v !== 'function') return v;
+      if (!KEY_FIRST.has(prop) && !ALL_KEYS.has(prop)) return () => { throw new Error(`redis.${prop} は店舗ごとのデータでは使えません`); };
+      return async (...args: unknown[]) => {
+        const r = scopedRedis(target, await resolve()) as unknown as Record<string, (...a: unknown[]) => unknown>;
+        return r[prop](...args);
+      };
     },
   });
 }

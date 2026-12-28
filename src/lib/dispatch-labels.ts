@@ -1,3 +1,4 @@
+import { isLegacyTenant, tenantOf } from './dispatch-tenant';
 import type { Redis } from '@upstash/redis';
 import { INQUIRY_SOURCES, INQUIRY_LINES } from './dispatch-config';
 
@@ -19,6 +20,7 @@ export const DEFAULT_LABELS: Labels = {
   inquiryLines: [...INQUIRY_LINES],
 };
 
+export const GENERIC_LABELS: Labels = { ...DEFAULT_LABELS, visitDispatchers: ['差配者'], phoneReceivers: ['事務'] };
 export const LABELS_KEY = 'dispatch:labels';
 export const LABEL_MAX_ITEMS = 12;
 export const LABEL_MAX_LENGTH = 12;
@@ -42,11 +44,13 @@ export function validateLabels(x: unknown): Labels | null {
 }
 
 export async function getLabels(redis: Redis): Promise<Labels> {
+  // 初期の名前（平賀・内海など）は松下だけ。ほかの店舗は一般的な名前から（2026-12-29〜）
+  const fallback = isLegacyTenant(await tenantOf(redis).catch(() => 'matsushita')) ? DEFAULT_LABELS : GENERIC_LABELS;
   try {
     const raw = await redis.get(LABELS_KEY);
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return validateLabels(parsed) ?? DEFAULT_LABELS;
+    return validateLabels(parsed) ?? fallback;
   } catch {
-    return DEFAULT_LABELS;
+    return fallback;
   }
 }

@@ -1,19 +1,41 @@
 import { Redis } from '@upstash/redis';
 import { SALES_UNITS, STAFF, type StaffMember } from './dispatch-config';
-import { currentTenant, scopedRedis } from './dispatch-tenant';
+import { headers } from 'next/headers';
+import { DEFAULT_TENANT, TENANT_HEADER, TENANT_TOKENS_KEY, fixedTenant, isLegacyTenant, isTenantId, lazyTenantRedis, tenantOf } from './dispatch-tenant';
 
 let _redis: Redis | null = null;
 
 // いまの通信の店舗（テナント）のデータだけに触れる Redis（2026-12-29〜。src/lib/dispatch-tenant.ts）
 //   松下モータース（既定）は今のキーのまま。ほかの店舗はキーの先頭に店舗コードが付く
-export function getRedis(): Redis {
+//   店舗の決め方（②ログイン。2026-12-29〜）: runWithTenant で決めてあればそれ。なければ通信の X-Tenant-Token（店舗に参加した端末に
+//   サーバーが渡した鍵）から。鍵がない通信（今の松下の端末・LINE・表計算からの取り込み）は松下。知らない鍵は松下に回さず、エラーにする
+export function getBaseRedis(): Redis {
   if (!_redis) {
     _redis = new Redis({
       url: process.env.UPSTASH_REDIS_REST_URL!,
       token: process.env.UPSTASH_REDIS_REST_TOKEN!,
     });
   }
-  return scopedRedis(_redis, currentTenant());
+  return _redis;
+}
+
+export function getRedis(): Redis {
+  return lazyTenantRedis(getBaseRedis(), requestTenant);
+}
+
+const tokenCache = new Map<string, { tenant: string; at: number }>();
+export async function requestTenant(): Promise<string> {
+  const fixed = fixedTenant();
+  if (fixed) return fixed;
+  let token: string | null = null;
+  try { token = (await headers()).get(TENANT_HEADER); } catch { /* 通信の外（テストなど）*/ }
+  if (!token) return DEFAULT_TENANT;
+  const hit = tokenCache.get(token);
+  if (hit && Date.now() - hit.at < 60_000) return hit.tenant;
+  const tenant = await getBaseRedis().hget<string>(TENANT_TOKENS_KEY, token);
+  if (!tenant || !isTenantId(tenant)) throw new Error('unknown tenant token');
+  tokenCache.set(token, { tenant, at: Date.now() });
+  return tenant;
 }
 
 export type DispatchEvent = {
@@ -71,20 +93,22 @@ export async function getActiveMutes(redis: Redis = getRedis()): Promise<Record<
 export async function getSalesUnits(redis: Redis = getRedis()): Promise<Record<string, number>> {
   const raw = ((await redis.hgetall(SALES_UNITS_KEY)) ?? {}) as Record<string, unknown>;
   const saved = Object.fromEntries(Object.entries(raw).map(([id, v]) => [id, Number(v)]));
-  return { ...SALES_UNITS, ...saved };
+  return { ...(isLegacyTenant(await tenantOf(redis)) ? SALES_UNITS : {}), ...saved }; // 初期値は松下だけ
 }
 
 // スタッフ一覧（名前は変更分を反映）。ID は固定、名前だけ Redis で上書きできる
 // 今いる営業 = 最初からの営業（dispatch-config の STAFF）＋ 追加した営業 − 削除した営業。名前は変更分で上書き
 export async function getStaff(redis: Redis = getRedis()): Promise<StaffMember[]> {
+  // 最初からの営業（STAFF）は松下だけ。ほかの店舗は管理画面で足した人だけ（2026-12-29〜）
+  const base = isLegacyTenant(await tenantOf(redis).catch(() => DEFAULT_TENANT)) ? STAFF : [];
   try {
     const names   = ((await redis.hgetall(STAFF_NAMES_KEY)) ?? {}) as Record<string, string>;
     const added   = ((await redis.hgetall(STAFF_ADDED_KEY)) ?? {}) as Record<string, string>;
     const removed = ((await redis.hgetall(STAFF_REMOVED_KEY)) ?? {}) as Record<string, unknown>;
-    const all: StaffMember[] = [...STAFF, ...Object.entries(added).map(([id, name]) => ({ id, name: String(name), rank: 'B' as const }))];
+    const all: StaffMember[] = [...base, ...Object.entries(added).map(([id, name]) => ({ id, name: String(name), rank: 'B' as const }))];
     return all.filter(s => !(s.id in removed)).map(s => (names[s.id] ? { ...s, name: names[s.id] } : s));
   } catch {
-    return [...STAFF]; // Redis に届かないときは初期の名前
+    return [...base]; // Redis に届かないときは初期の名前
   }
 }
 

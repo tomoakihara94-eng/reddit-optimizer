@@ -1,6 +1,6 @@
 import type { Redis } from '@upstash/redis';
 import { createHmac, randomBytes } from 'crypto';
-import { currentTenant } from './dispatch-tenant';
+import { tenantOf } from './dispatch-tenant';
 import { INVENTORY_KEY, INVENTORY_META_KEY, gooUrlOf, type Car } from './dispatch-inventory';
 import { ECAR_MATCH_KEY, type EcarLink } from './dispatch-ecar';
 import { getPlaces, placeOfMemo } from './dispatch-places';
@@ -62,7 +62,7 @@ async function allPublic(redis: Redis): Promise<PublicCar[]> {
   const meta = (await redis.get(INVENTORY_META_KEY)) as { at?: number } | null;
   const places = await getPlaces(redis);
   const version = `${meta?.at ?? 0}:${places?.at ?? 0}:${places?.countedAt ?? 0}`;
-  const tenant = currentTenant();
+  const tenant = await tenantOf(redis);
   const cache = caches.get(tenant);
   if (cache?.version === version) return cache.cars;
   const inv = ((await redis.hgetall(INVENTORY_KEY)) ?? {}) as Record<string, unknown>;
