@@ -1,5 +1,6 @@
 import type { Redis } from '@upstash/redis';
 import { list, del } from '@vercel/blob';
+import { blobPathFor, currentTenant } from './dispatch-tenant';
 import { EXPO_TOKENS_KEY } from './dispatch-redis';
 
 // 受付 iPad で撮ったお客様の写真（2026-11-19〜）
@@ -10,7 +11,9 @@ import { EXPO_TOKENS_KEY } from './dispatch-redis';
 //     ③ 保険として Blob の ttlDays 1（1日）
 //   あるかどうか: Redis dispatch:photo:<eventId>（1時間）
 //   見られる人: 通知の登録がある営業のスマホ（X-Device-Token）と管理者（X-Admin-Pin）。ユーザー指定「通知が届いた営業全員」
-export const photoPath = (eventId: string) => `photos/${eventId}.jpg`;
+// 店舗ごとの置き場所（松下は今のまま photos/。2026-12-29〜）
+export const photosPrefix = () => blobPathFor(currentTenant(), 'photos/');
+export const photoPath = (eventId: string) => `${photosPrefix()}${eventId}.jpg`;
 export const photoKey = (eventId: string) => `dispatch:photo:${eventId}`;
 export const PHOTO_MAX_BYTES = 1_500_000;   // 1.5MB まで（アプリ側で縮小して送る）
 export const PHOTO_UPLOAD_WINDOW_MS = 10 * 60_000; // 来店通知から10分以内だけ受け付ける
@@ -34,7 +37,7 @@ export async function cleanupPhotos(redis: Redis, now = Date.now()): Promise<num
   const old: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = await list({ prefix: 'photos/', cursor, limit: 1000 });
+    const page = await list({ prefix: photosPrefix(), cursor, limit: 1000 });
     for (const b of page.blobs) if (now - new Date(b.uploadedAt).getTime() > PHOTO_KEEP_SEC * 1000) old.push(b.url);
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);

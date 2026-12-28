@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { put, get, list, del } from '@vercel/blob';
 import { getRedis, EVENT_KEY, type DispatchEvent } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
-import { photoPath, photoKey, PHOTO_MAX_BYTES, PHOTO_UPLOAD_WINDOW_MS, PHOTO_KEEP_SEC, isRegisteredDevice } from '@/lib/dispatch-photo';
+import { photoPath, photosPrefix, photoKey, PHOTO_MAX_BYTES, PHOTO_UPLOAD_WINDOW_MS, PHOTO_KEEP_SEC, isRegisteredDevice } from '@/lib/dispatch-photo';
 import { jstDate } from '@/lib/dispatch-result';
 
 // 受付 iPad の写真のアップロード（POST、本文は JPEG そのまま、?eventId=）
@@ -47,7 +47,7 @@ export async function DELETE(req: NextRequest) {
   const targets: { url: string; pathname: string }[] = [];
   let cursor: string | undefined;
   do {
-    const page = await list({ prefix: 'photos/', cursor, limit: 1000 });
+    const page = await list({ prefix: photosPrefix(), cursor, limit: 1000 });
     for (const b of page.blobs) if (jstDate(new Date(b.uploadedAt).getTime()) === date) targets.push({ url: b.url, pathname: b.pathname });
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);

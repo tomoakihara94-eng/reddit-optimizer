@@ -949,3 +949,96 @@ test('実況の口調の ON/OFF: 初期値は実況なし、知らない口調�
   assert.deepEqual(await getCommentaryStyles(redis), ['kansai', 'soccer']);
   assert.deepEqual(await setCommentaryStyles(redis, 'bad'), []);
 });
+
+// ─── 店舗（テナント）ごとのデータ分離（2026-12-29〜。設計メモ ①データ分離） ───
+function memoryRedis() {
+  const kv = new Map<string, any>();
+  const h = (k: string) => (kv.get(k) ?? (kv.set(k, {}), kv.get(k))) as Record<string, any>;
+  const l = (k: string) => (kv.get(k) ?? (kv.set(k, []), kv.get(k))) as any[];
+  const st = (k: string) => (kv.get(k) ?? (kv.set(k, new Set()), kv.get(k))) as Set<string>;
+  const redis: any = {
+    get: async (k: string) => (kv.has(k) ? kv.get(k) : null),
+    set: async (k: string, v: any, o?: { nx?: boolean }) => { if (o?.nx && kv.has(k)) return null; kv.set(k, v); return 'OK'; },
+    del: async (...ks: string[]) => ks.filter(k => kv.delete(k)).length,
+    exists: async (...ks: string[]) => ks.filter(k => kv.has(k)).length,
+    expire: async () => 1,
+    hget: async (k: string, f: string) => (kv.has(k) ? h(k)[f] ?? null : null),
+    hset: async (k: string, o: Record<string, any>) => { Object.assign(h(k), o); return 1; },
+    hgetall: async (k: string) => (kv.has(k) ? { ...h(k) } : null),
+    hdel: async (k: string, ...fs: string[]) => { const o = h(k); fs.forEach(f => delete o[f]); return fs.length; },
+    hmget: async (k: string, ...fs: string[]) => fs.map(f => (kv.has(k) ? h(k)[f] ?? null : null)),
+    hincrby: async (k: string, f: string, n: number) => (h(k)[f] = Number(h(k)[f] ?? 0) + n),
+    lpush: async (k: string, ...v: any[]) => l(k).unshift(...v), rpush: async (k: string, ...v: any[]) => l(k).push(...v),
+    lrange: async (k: string, a: number, b: number) => l(k).slice(a, b < 0 ? undefined : b + 1),
+    ltrim: async () => 'OK', lrem: async () => 0, lpop: async (k: string) => l(k).shift() ?? null,
+    sadd: async (k: string, v: string) => (st(k).has(v) ? 0 : (st(k).add(v), 1)),
+    srem: async (k: string, v: string) => (st(k).delete(v) ? 1 : 0),
+    sismember: async (k: string, v: string) => (st(k).has(v) ? 1 : 0),
+    smembers: async (k: string) => [...st(k)],
+    keys: async () => [...kv.keys()],
+  };
+  return { redis, kv };
+}
+
+test('店舗ごとのデータ分離: 松下は今のキーのまま、ほかの店舗は先頭に店舗コード、またぐコマンドは止める', async () => {
+  const { scopedRedis, keyFor, blobPathFor, isTenantId } = await import('./dispatch-tenant');
+  const { redis, kv } = memoryRedis();
+  assert.equal(scopedRedis(redis, 'matsushita'), redis);                  // 松下は今のまま（同じもの）
+  assert.equal(keyFor('matsushita', 'dispatch:event'), 'dispatch:event');
+  assert.equal(keyFor('shop-a', 'dispatch:event'), 't:shop-a:dispatch:event');
+  assert.equal(blobPathFor('shop-a', 'photos/1.jpg'), 't/shop-a/photos/1.jpg');
+  assert.equal(blobPathFor('matsushita', 'photos/1.jpg'), 'photos/1.jpg');
+  const a = scopedRedis(redis, 'shop-a');
+  await a.set('dispatch:event', 'A');
+  await a.hset('dispatch:expo_tokens', { kondo: 'TA' });
+  assert.equal(kv.get('t:shop-a:dispatch:event'), 'A');
+  assert.equal(kv.has('dispatch:event'), false);                          // 松下のキーには書かない
+  await a.del('dispatch:event');
+  assert.equal(kv.has('t:shop-a:dispatch:event'), false);
+  assert.throws(() => (a as any).keys('*'));                              // 店舗をまたぐおそれ → 使えない
+  assert.ok(isTenantId('shop-a') && !isTenantId('Shop A') && !isTenantId('../x') && !isTenantId(''));
+});
+
+test('店舗ごとのデータ分離: 同じ処理を A店・B店・松下で動かしても、ほかの店舗のデータは見えない', async () => {
+  const { scopedRedis } = await import('./dispatch-tenant');
+  const { saveInventory, findCars } = await import('./dispatch-inventory');
+  const { setCommentaryStyles, getCommentaryStyles } = await import('./dispatch-commentary');
+  const { redis } = memoryRedis();
+  const A = scopedRedis(redis, 'shop-a'), B = scopedRedis(redis, 'shop-b'), M = scopedRedis(redis, 'matsushita');
+  const car = (stockId: string, memo: string) => ({ stockId, memo, maker: '', model: stockId, grade: '', gradeInfo: '', year: '', mileage: '', color: '', inspection: '', price: '', total: '', repair: '', door: '', displacement: '', fuel: '', modelCode: '', chassis: '', catchCopy: '', listed: '', features: [] });
+  await saveInventory(A, [car('A-CAR', '07-12 展示：A')]);
+  await saveInventory(M, [car('M-CAR', '07-12 展示：M')]);
+  assert.deepEqual((await findCars(A, '07-12')).map(c => c.stockId), ['A-CAR']);
+  assert.deepEqual((await findCars(M, '07-12')).map(c => c.stockId), ['M-CAR']);
+  assert.deepEqual(await findCars(B, '07-12'), []);                      // B店には何もない
+  await setCommentaryStyles(A, ['soccer']);
+  assert.deepEqual(await getCommentaryStyles(A), ['soccer']);
+  assert.deepEqual(await getCommentaryStyles(B), []);
+  assert.deepEqual(await getCommentaryStyles(M), []);
+});
+
+test('店舗ごとのデータ分離: 通信ごとの店舗は await をまたいでも保たれ、別の通信と混ざらない', async () => {
+  const { runWithTenant, currentTenant } = await import('./dispatch-tenant');
+  assert.equal(currentTenant(), 'matsushita');                            // 決めていなければ松下
+  const seen: string[] = [];
+  const job = (t: string, ms: number) => runWithTenant(t, async () => { await new Promise(r => setTimeout(r, ms)); seen.push(`${t}:${currentTenant()}`); });
+  await Promise.all([job('shop-a', 20), job('shop-b', 5), job('shop-c', 10)]);
+  assert.deepEqual(seen.sort(), ['shop-a:shop-a', 'shop-b:shop-b', 'shop-c:shop-c']);
+  assert.throws(() => runWithTenant('BAD ID', () => 0));
+});
+
+test('店舗ごとのデータ分離: Redis は getRedis() を通してだけ使い、使うコマンドは店舗ごとに分けられるものだけ', async () => {
+  const { KEY_FIRST, ALL_KEYS } = await import('./dispatch-tenant');
+  const { readdirSync, readFileSync, statSync } = await import('fs');
+  const { join } = await import('path');
+  const files: string[] = [];
+  const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(f) && !/\.test\.ts$/.test(f)) files.push(p); } };
+  walk(join(process.cwd(), 'src'));
+  const bad: string[] = [];
+  for (const f of files) {
+    const t = readFileSync(f, 'utf8');
+    if (/new Redis\(/.test(t) && !f.endsWith('dispatch-redis.ts')) bad.push(`${f}: new Redis`);
+    for (const m of t.matchAll(/\bredis\.([a-zA-Z]+)\(/g)) if (!KEY_FIRST.has(m[1]) && !ALL_KEYS.has(m[1])) bad.push(`${f}: redis.${m[1]}`);
+  }
+  assert.deepEqual(bad, []);
+});

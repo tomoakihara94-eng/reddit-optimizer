@@ -306,3 +306,4 @@ npm test
 - 2026-12-13: LINE当番の手の「LINEの新規が来た！」（pendingId なし）は、振り分け待ちがあればいちばん古いお客様を回したことにする（振り分け待ちが残り、1時間後の知らせ直しが振り分け役に届いていた。ユーザー指定）
 - 2026-12-20: LINE の通知（振り分け役・担当・知らせ直し）も夜間（19:00〜翌8:15）は送らない（ユーザー指定）。振り分け待ち・確認待ちには入る。明けて最初の /status で1日1回、夜の間の分をまとめて知らせる（lineMorningCall）
 - 2026-12-26: 計算結果の実況の口調の ON/OFF（`GET/POST /commentary`、`dispatch:commentary_styles`）。初期値は実況なし（ユーザー指定）。アプリは ON の口調から回ごとに選ぶ
+- 2026-12-29: 複数店舗（テナント）対応 ①データ分離の土台（src/lib/dispatch-tenant.ts。設計メモ https://claude.ai/artifact/7jAFVUv9p7XrLKkkVDVBV1）。getRedis() は通信ごとの店舗（runWithTenant）のデータだけに触れる。松下モータース（matsushita）は今のキーのまま、ほかの店舗はキーの先頭に `t:<店舗コード>:`、受付の写真は `t/<店舗コード>/photos/`。キーを取らないコマンド（keys・scan など）は店舗の Redis では使えない。今はまだ全部の通信が matsushita（②ログインで端末から決める）

@@ -1,8 +1,11 @@
 import { Redis } from '@upstash/redis';
 import { SALES_UNITS, STAFF, type StaffMember } from './dispatch-config';
+import { currentTenant, scopedRedis } from './dispatch-tenant';
 
 let _redis: Redis | null = null;
 
+// いまの通信の店舗（テナント）のデータだけに触れる Redis（2026-12-29〜。src/lib/dispatch-tenant.ts）
+//   松下モータース（既定）は今のキーのまま。ほかの店舗はキーの先頭に店舗コードが付く
 export function getRedis(): Redis {
   if (!_redis) {
     _redis = new Redis({
@@ -10,7 +13,7 @@ export function getRedis(): Redis {
       token: process.env.UPSTASH_REDIS_REST_TOKEN!,
     });
   }
-  return _redis;
+  return scopedRedis(_redis, currentTenant());
 }
 
 export type DispatchEvent = {
