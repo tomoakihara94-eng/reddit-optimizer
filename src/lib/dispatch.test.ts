@@ -1078,3 +1078,25 @@ test('②ログイン: 知らない鍵は松下に回さずエラー。ほかの
   assert.equal(await A.get('dispatch:event'), 'x');
   assert.equal(await M.get('dispatch:event'), null);
 });
+
+test('③店舗ごとの機能: 松下は全部 ON、ほかの店舗は初期すべて OFF、本部が店舗ごとに ON にできる', async () => {
+  const { getFeatures, FEATURES } = await import('./dispatch-features');
+  const { createTenant, setTenantFeatures, setTenantAdminPin } = await import('./dispatch-platform');
+  const { scopedRedis } = await import('./dispatch-tenant');
+  const { pinHash } = await import('./dispatch-admin');
+  const { redis, kv } = memoryRedis();
+  const M = scopedRedis(redis, 'matsushita'), A = scopedRedis(redis, 'shop-a');
+  assert.ok(Object.values(await getFeatures(M)).every(v => v === true));
+  assert.ok(Object.values(await getFeatures(A)).every(v => v === false));
+  assert.equal(Object.keys(await getFeatures(A)).length, Object.keys(FEATURES).length);
+  await assert.rejects(setTenantFeatures(redis, 'shop-a', { line: true }));        // まだない店舗
+  await createTenant(redis, 'shop-a', 'A自動車');
+  const f = await setTenantFeatures(redis, 'shop-a', { line: true, bogus: true, reviews: 'yes' });
+  assert.equal(f.line, true); assert.equal(f.reviews, false);
+  assert.equal((await getFeatures(A)).line, true);
+  assert.equal((await getFeatures(M)).line, true);                                  // 松下は変わらず
+  await assert.rejects(setTenantAdminPin(redis, 'shop-a', '12a'));
+  await setTenantAdminPin(redis, 'shop-a', '2468');
+  assert.equal(kv.get('t:shop-a:dispatch:admin_pin_hash'), pinHash('shop-a', '2468'));
+  assert.notEqual(pinHash('shop-b', '2468'), pinHash('shop-a', '2468'));            // 同じ番号でも店舗ごとに別
+});

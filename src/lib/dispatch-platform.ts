@@ -1,6 +1,8 @@
 import { randomBytes } from 'crypto';
 import type { Redis } from '@upstash/redis';
-import { DEFAULT_TENANT, TENANT_TOKENS_KEY, isTenantId } from './dispatch-tenant';
+import { DEFAULT_TENANT, TENANT_TOKENS_KEY, isTenantId, scopedRedis } from './dispatch-tenant';
+import { ADMIN_PIN_HASH_KEY, pinHash } from './dispatch-admin';
+import { setFeatures } from './dispatch-features';
 
 // 本部（運営者＝有限会社松下モータース）のデータ（2026-12-29〜。設計メモ ②ログイン）
 //   店舗をまたぐので先頭なしのキー（platform:*）。getBaseRedis() で読み書きする（店舗の Redis からは触れない）
@@ -53,3 +55,23 @@ export const platformKeyOk = (given: string | null) => {
   const key = process.env.PLATFORM_KEY;
   return !!key && key.length >= 16 && given === key;
 };
+
+// 店舗の管理者の暗証番号（4〜12桁の数字）。ハッシュだけ保存
+export async function setTenantAdminPin(base: Redis, tenant: string, pin: string) {
+  if (!(await base.hget(TENANTS_KEY, tenant))) throw new Error('その店舗はありません');
+  if (!/^\d{4,12}$/.test(pin)) throw new Error('暗証番号は4〜12桁の数字');
+  await scopedRedis(base, tenant).set(ADMIN_PIN_HASH_KEY, pinHash(tenant, pin));
+}
+
+// 店舗の機能の ON/OFF（本部）
+export async function setTenantFeatures(base: Redis, tenant: string, patch: unknown) {
+  if (!(await base.hget(TENANTS_KEY, tenant))) throw new Error('その店舗はありません');
+  return setFeatures(scopedRedis(base, tenant), patch);
+}
+
+// 店舗名（参加した端末の画面に出す）
+export async function tenantName(base: Redis, tenant: string): Promise<string | null> {
+  const raw = await base.hget(TENANTS_KEY, tenant);
+  const t = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { name?: string } | null;
+  return t?.name ?? null;
+}

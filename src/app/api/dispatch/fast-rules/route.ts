@@ -7,12 +7,12 @@ import { fastRulesKey, getFastRules, validateFastRules, type RulesKind } from '@
 const kindOf = (req: NextRequest): RulesKind => (new URL(req.url).searchParams.get('kind') === 'inquiry' ? 'inquiry' : 'visit');
 
 export async function GET(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   return NextResponse.json({ rules: await getFastRules(getRedis(), kindOf(req)) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const rules = validateFastRules((await req.json()).rules);
   if (!rules) return NextResponse.json({ error: 'invalid' }, { status: 400 });
   await getRedis().set(fastRulesKey(kindOf(req)), JSON.stringify(rules));

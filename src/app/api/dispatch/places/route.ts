@@ -1,3 +1,4 @@
+import { featureOff, hasFeature } from '@/lib/dispatch-features';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedis } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
@@ -10,7 +11,8 @@ import { PLACES_SOURCE_KEY, getPlaces, syncPlaces, toCsvUrlSafe } from '@/lib/di
 //   POST（管理者）{ source?: string } … 取り込み元を保存して今すぐ取り込む
 export async function GET(req: NextRequest) {
   const redis = getRedis();
-  const admin = isAdmin(req);
+  if (!(await hasFeature(redis, 'places'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
+  const admin = (await isAdmin(req));
   if (!admin && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
@@ -20,9 +22,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const body = await req.json().catch(() => ({})) as { source?: unknown };
   const redis = getRedis();
+  if (!(await hasFeature(redis, 'places'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
   if (typeof body.source === 'string') {
     const url = body.source.trim();
     if (url && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(url)) return NextResponse.json({ error: 'Google スプレッドシートの公開リンクを入れてください' }, { status: 400 });

@@ -11,6 +11,7 @@ import { after } from 'next/server';
 import { WINDOW_MS, isQuietHours } from '@/lib/dispatch-config';
 import { getFastRules, closeSec } from '@/lib/dispatch-fast';
 import { canDecline } from '@/lib/dispatch-decline';
+import { getFeatures } from '@/lib/dispatch-features';
 import { dropOldPendingOnce, lineMorningCall, lineSummary, remindLinePending } from '@/lib/dispatch-line';
 
 export async function GET(req: Request) {
@@ -19,9 +20,11 @@ export async function GET(req: Request) {
   const redis = getRedis();
   // 1時間を過ぎた受付の写真を消す（返事を待たせないよう、返したあとに。5分に1回まで）
   after(() => cleanupPhotos(redis).catch(() => 0));
-  after(() => syncOffdaysDaily(redis).catch(() => {})); // 公休表を1日1回取り込む
-  after(() => syncPlacesDaily(redis).catch(() => {})); // 展示場の表も1日1回
-  after(() => syncPerformanceDaily(redis).catch(() => {})); // 営業成績（販売管理）も1日1回
+  // 1日1回の取り込みは、その機能を使う店舗だけ（2026-12-29〜。ほかの店舗に松下の公休・展示場・営業成績を入れない）
+  const features = await getFeatures(redis).catch(() => null);
+  if (features?.offdaysSheet) after(() => syncOffdaysDaily(redis).catch(() => {})); // 公休表を1日1回取り込む
+  if (features?.places) after(() => syncPlacesDaily(redis).catch(() => {})); // 展示場の表も1日1回
+  if (features?.performance) after(() => syncPerformanceDaily(redis).catch(() => {})); // 営業成績（販売管理）も1日1回
   const event = await redis.get<DispatchEvent>(EVENT_KEY);
   const mutes = await getActiveMutes(redis);
   const muteReasons = await getActiveMuteReasons(redis).catch(() => ({}));
@@ -33,8 +36,8 @@ export async function GET(req: Request) {
   const offToday = await offStaffOn(redis).catch(() => [] as string[]); // 今日公休の営業
   // LINE当番（2026-12-07〜）: 今日の振り分け役と振り分け待ちの件数（名前は出さない）。見落とし対策の知らせ直しも
   //   名前は lineRota（`line` は問い合わせの内線に使っているので使わない。2026-12-07 同じ名前にして問い合わせの担当画面でアプリが落ちた）
-  const lineRota = await lineSummary(redis, offToday).catch(() => null);
-  after(() => dropOldPendingOnce(redis).then(() => remindLinePending(redis)).then(() => lineMorningCall(redis)).catch(() => {}));
+  const lineRota = features?.line ? await lineSummary(redis, offToday).catch(() => null) : null;
+  if (features?.line) after(() => dropOldPendingOnce(redis).then(() => remindLinePending(redis)).then(() => lineMorningCall(redis)).catch(() => {}));
   if (!event) return NextResponse.json({ status: 'idle', mutes, muteReasons, inquiryOnly, kuniToday, leader, offToday, quiet, lineRota }, { headers: { 'Cache-Control': 'no-store' } });
 
   const rawConditions = (await redis.hgetall(CONDITIONS_KEY)) ?? {};

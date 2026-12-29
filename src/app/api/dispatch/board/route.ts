@@ -14,7 +14,7 @@ export async function GET() {
 
 // body: { category: 'notice' | 'president', body: 本文 }
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const { category, body } = await req.json() as { category: string; body: string };
   const text = typeof body === 'string' ? body.trim() : '';
   if (!isBoardCategory(category) || !text || text.length > BOARD_MAX_LENGTH)
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
 
 // ?category=notice&id=...
 export async function DELETE(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const url = new URL(req.url);
   const category = url.searchParams.get('category');
   const id = url.searchParams.get('id') ?? '';

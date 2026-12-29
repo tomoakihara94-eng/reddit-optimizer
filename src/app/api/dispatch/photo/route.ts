@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   const eventId = new URL(req.url).searchParams.get('eventId') ?? '';
   if (!/^\d{10,16}$/.test(eventId)) return NextResponse.json({ error: 'invalid' }, { status: 400 });
   const redis = getRedis();
-  if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
+  if (!(await isAdmin(req)) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   if (!(await redis.get(photoKey(eventId)))) return NextResponse.json({ error: 'not found' }, { status: 404 });
@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
 // 写真を消す（管理者のみ、DELETE ?date=YYYY-MM-DD、日本時間。なしは今日）。2026-11-23〜
 //   1日で自動削除されるが、すぐ消したいとき用。消した数と名前を返す。元に戻せない
 export async function DELETE(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const date = new URL(req.url).searchParams.get('date') ?? jstDate(Date.now());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: 'invalid date' }, { status: 400 });
   const redis = getRedis();

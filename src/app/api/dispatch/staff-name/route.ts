@@ -4,7 +4,7 @@ import { isAdmin } from '@/lib/dispatch-admin';
 
 // 営業の表示名を変える（管理者のみ）。ID は変えないので実績・得意度・通知登録はそのまま
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const { staffId, name } = await req.json() as { staffId: string; name: string };
   const trimmed = typeof name === 'string' ? name.trim() : '';
   if (!(await isStaffId(staffId)) || trimmed.length < 1 || trimmed.length > 10)

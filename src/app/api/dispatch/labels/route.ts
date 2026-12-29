@@ -9,7 +9,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const labels = validateLabels((await req.json()).labels);
   if (!labels) return NextResponse.json({ error: 'invalid' }, { status: 400 });
   await getRedis().set(LABELS_KEY, JSON.stringify(labels));

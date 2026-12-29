@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
   const { staffId, token } = await req.json() as { staffId: string; token: string };
   if (!staffId || !token) return NextResponse.json({ error: 'staffId and token required' }, { status: 400 });
   const redis = getRedis();
-  const admin = isAdmin(req);
+  const admin = (await isAdmin(req));
   const r = await registerToken(redis, staffId, token, admin);
   const result = r.taken ? 'taken（別のスマホで登録済み）'
     : r.changed ? `${admin ? '引き継ぎ（管理者）' : '新規登録'}${r.removed.length ? `・このスマホの ${r.removed.join(',')} を消した` : ''}`

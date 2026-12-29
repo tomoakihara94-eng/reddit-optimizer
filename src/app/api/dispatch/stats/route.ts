@@ -8,7 +8,7 @@ import { getStats } from '@/lib/dispatch-stats';
 //   ?days=1|7|30 … 今日から遡った日数（日本時間）。出勤日（1回以上応答した日）だけを集計
 //   投票率 = 応答 ÷ 通知が届いた回数、当選率 = 当選 ÷ 応答（当選回数は計算結果の記録から）
 export async function GET(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const days = Math.min(180, Math.max(1, Number(new URL(req.url).searchParams.get('days')) || 7));
   const redis = getRedis();
   const now = Date.now();

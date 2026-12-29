@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getRedis, getStaff } from '@/lib/dispatch-redis';
+import { getBaseRedis, getRedis, getStaff } from '@/lib/dispatch-redis';
+import { getFeatures } from '@/lib/dispatch-features';
+import { tenantName } from '@/lib/dispatch-platform';
 import { getLabels } from '@/lib/dispatch-labels';
 import { isLegacyTenant, tenantOf } from '@/lib/dispatch-tenant';
 import {
@@ -28,6 +30,9 @@ export async function GET() {
     muteCustomMaxMin: MUTE_CUSTOM_MAX_MIN,
     quiet: { start: QUIET_START, end: QUIET_END },
     windowSec: WINDOW_MS / 1000,
+    // 店舗ごとの機能の ON/OFF と店舗名（2026-12-29〜。アプリは OFF の機能を出さない。古いアプリは読まない＝松下は全部 ON）
+    features: await getFeatures(redis),
+    ...(legacy ? {} : { tenantName: await tenantName(getBaseRedis(), await tenantOf(redis)) }),
   };
   return NextResponse.json(body, { headers: { 'Cache-Control': 'no-store' } });
 }

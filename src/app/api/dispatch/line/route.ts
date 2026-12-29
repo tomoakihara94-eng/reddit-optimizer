@@ -1,3 +1,4 @@
+import { featureOff, hasFeature } from '@/lib/dispatch-features';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedis, getStaff, EXPO_TOKENS_KEY } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
@@ -17,7 +18,8 @@ import { SORTERS, markSorterReady, advance, getRota, notifyLineAssignee, removeP
 //   POST { action: 'config', order?, pressers?, index? } … 管理者だけ（順番・押せる人・矢印の位置）
 export async function GET(req: NextRequest) {
   const redis = getRedis();
-  if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
+  if (!(await hasFeature(redis, 'line'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
+  if (!(await isAdmin(req)) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   // 振り分け役のスマホから読まれた ＝ 新しいアプリになった → 振り分け役への通知を再開（2026-12-07〜）
@@ -35,8 +37,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const redis = getRedis();
+  if (!(await hasFeature(redis, 'line'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
   const body = await req.json().catch(() => ({})) as { action?: string; staffId?: string; token?: string; order?: string[]; pressers?: string[]; index?: number; pendingId?: string; to?: string };
-  const admin = isAdmin(req);
+  const admin = (await isAdmin(req));
 
   if (body.action === 'config') {
     if (!admin) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

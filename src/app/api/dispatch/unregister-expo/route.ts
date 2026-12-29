@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   const { staffId, token } = await req.json() as { staffId: string; token?: string };
   if (!staffId) return NextResponse.json({ error: 'staffId required' }, { status: 400 });
   const redis = getRedis();
-  const admin = isAdmin(req);
+  const admin = (await isAdmin(req));
   const result = await unregisterToken(redis, staffId, token, admin);
   await recordToken(redis, {
     t: Date.now(), action: 'unregister', staffId, result: admin ? `${result}（管理者）` : result,

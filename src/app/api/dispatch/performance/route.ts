@@ -1,3 +1,4 @@
+import { featureOff, hasFeature } from '@/lib/dispatch-features';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedis } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
@@ -14,7 +15,8 @@ import { jstDate } from '@/lib/dispatch-result';
 //   返すもの: rows（そのまま）と、アプリ用に1人ずつまとめたもの（people。着地予想つき）
 export async function GET(req: NextRequest) {
   const redis = getRedis();
-  const admin = isAdmin(req);
+  if (!(await hasFeature(redis, 'performance'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
+  const admin = (await isAdmin(req));
   if (!admin && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }

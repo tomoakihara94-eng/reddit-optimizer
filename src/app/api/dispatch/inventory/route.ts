@@ -1,3 +1,4 @@
+import { featureOff, hasFeature } from '@/lib/dispatch-features';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRedis } from '@/lib/dispatch-redis';
 import { isAdmin } from '@/lib/dispatch-admin';
@@ -15,7 +16,8 @@ export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const redis = getRedis();
-  if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
+  if (!(await hasFeature(redis, 'inventory'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
+  if (!(await isAdmin(req)) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const params = new URL(req.url).searchParams;
@@ -33,7 +35,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!isAdmin(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!(await isAdmin(req))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const buf = await req.arrayBuffer();
   if (buf.byteLength === 0 || buf.byteLength > 4_000_000) return NextResponse.json({ error: 'ファイルが空か、大きすぎます' }, { status: 400 });
   const parsed = parseInventory(decodeCsv(new Uint8Array(buf)));
@@ -41,6 +43,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '在庫検索一覧の CSV ではないようです（「管理用番号」「車種」の列が見つからないか、車が0台）' }, { status: 400 });
   }
   const redis = getRedis();
+  if (!(await hasFeature(redis, 'inventory'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
   const meta = await saveInventory(redis, parsed.cars, parsed.exportedAt);
   // ecar の在庫が取り込んであれば、新しいグーネット在庫で統合し直す（新しく入った車も ecar と組めるように）
   const ecar = (await redis.exists(ECAR_STOCK_KEY)) ? await runEcarMatch(redis).catch(() => null) : null;

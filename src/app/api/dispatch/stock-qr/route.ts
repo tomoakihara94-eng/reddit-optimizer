@@ -1,3 +1,4 @@
+import { featureOff, hasFeature } from '@/lib/dispatch-features';
 import { NextRequest, NextResponse } from 'next/server';
 import QRCode from 'qrcode';
 import { getRedis } from '@/lib/dispatch-redis';
@@ -9,7 +10,8 @@ import { issueStockToken } from '@/lib/dispatch-stock';
 //   3時間使えるリンクを作り、その QR の画像（data URL）と期限を返す
 export async function GET(req: NextRequest) {
   const redis = getRedis();
-  if (!isAdmin(req) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
+  if (!(await hasFeature(redis, 'stockPage'))) return featureOff(); // この店舗では使わない機能（2026-12-29〜）
+  if (!(await isAdmin(req)) && !(await isRegisteredDevice(redis, req.headers.get('x-device-token')))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const { url, exp } = await issueStockToken(redis);
